@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { airlinesLabel, day, duration, money, nightsBetween, stopsLabel, tripDates } from "../lib/format";
 import { must, supabase } from "../lib/supabase";
-import type { BestCurrent, DailyPrice, Observation, Preferences, Watch } from "../lib/types";
+import type { BestCurrent, DailyPrice, HotelBest, HotelWatch, Observation, Preferences, Watch } from "../lib/types";
+import { hotelLabel, hotelPrice, stayDates } from "./HotelDetail";
 import { PriceChart } from "./PriceChart";
 import { routeLabel } from "./Radar";
 import { ErrorBox, Section, Spinner, VerdictBadge } from "./ui";
@@ -13,7 +14,13 @@ export function WatchDetail({
   onEdit,
   onChanged,
   onDeleted,
+  hotels = [],
+  hotelBest = [],
+  onAddHotel,
 }: {
+  hotels?: HotelWatch[];
+  hotelBest?: HotelBest[];
+  onAddHotel?: () => void;
   watch: Watch;
   best: BestCurrent | undefined;
   prefs: Preferences | null;
@@ -140,6 +147,26 @@ export function WatchDetail({
           </p>
         )}
       </div>
+
+      <Section title="Hotels for this trip" note="Watched with the same alerts until you book.">
+        {hotels.map((h) => {
+          const b = hotelBest.find((x) => x.hotel_watch_id === h.id);
+          return (
+            <a key={h.id} href={`#/hotel/${h.id}`} className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 p-3 text-sm dark:bg-slate-950">
+              <span className="min-w-0">
+                <span className="block truncate font-medium">{b ? b.hotel_name : hotelLabel(h)}</span>
+                <span className="hint block truncate">{stayDates(h)}{h.booked_at ? " · booked" : ""}</span>
+              </span>
+              <span className="shrink-0 font-semibold">{b ? hotelPrice(b.total_myr, b.price_total, b.currency) : "–"}</span>
+            </a>
+          );
+        })}
+        {onAddHotel && (
+          <button className="btn-ghost w-full" onClick={onAddHotel}>
+            Watch hotels for this trip
+          </button>
+        )}
+      </Section>
 
       <Section title="Cheapest price per day" note="Lowest fare found on each day the radar checked.">
         {daily === null ? <Spinner /> : <PriceChart daily={daily} budget={budget} />}

@@ -13,7 +13,8 @@ This repository follows the [architecture and build plan](https://claude.ai/arti
 | 1. Collector | done | Server-side price collection for every route you watch, raw prices kept |
 | 2. Flight radar | done | Installable app: route list, price history chart, Buy / Wait verdicts with reasons, alerts on your phone, settings screen |
 | 3. Explore | done | "Where can RM X take me?": cheapest destinations for your dates and budget, top ones confirmed with a real flight search, one tap to watch a route. *Check prices now* button |
-| 4 to 6 | next | Hotels, attractions and day plans, whole-trip value |
+| 4. Hotels | done | Hotel price watching from Google Hotels for exact dates and guests, linked to a flight route as one trip, Buy / Wait with alerts, cheapest seller and booking link, Mark as booked |
+| 5 to 6 | next | Attractions and day plans, whole-trip value |
 
 | Part | Where | What it does |
 | --- | --- | --- |

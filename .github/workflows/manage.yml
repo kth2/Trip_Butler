@@ -19,6 +19,7 @@ on:
           - list-airports
           - try-search
           - try-explore
+          - try-hotels
       to:
         description: "Destination airport code (add-watch, try-search), e.g. BKK"
         required: false
@@ -102,6 +103,9 @@ jobs:
                 args+=(--date "$DATES")
               fi
               butler "${args[@]}" ;;
+            try-hotels)
+              # to = city, dates = check-in..check-out
+              butler try-hotels --city "$TO" --checkin "${DATES%%..*}" --checkout "${DATES##*..}" ;;
             try-explore)
               # to = region (asia, europe, ...), dates = departure date, nights = trip length (blank with one_way).
               args=(try-explore --from "$FROM" --date "$DATES" --region "${TO:-anywhere}")

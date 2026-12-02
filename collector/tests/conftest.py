@@ -43,6 +43,8 @@ DB_DEFAULT_PREFERENCES: dict[str, Any] = {
     "alerts_enabled": True,
     "explore_searches_per_request": 6,
     "explore_confirm_top": 5,
+    "hotel_min_checks": 6,
+    "hotel_results_per_check": 15,
 }
 
 AIRPORTS = [
@@ -67,6 +69,10 @@ class MemoryStore:
         self._next_id = 1
         self.explore_requests: dict[str, dict[str, Any]] = {}
         self.explore_results: list[dict[str, Any]] = []
+        self.hotel_watches: dict[str, dict[str, Any]] = {}
+        self.hotel_observations: list[dict[str, Any]] = []
+        self.hotel_scores: list[dict[str, Any]] = []
+        self.fx: dict[tuple, float] = {}
 
     def get_preferences(self):
         return copy.deepcopy(self.prefs)
@@ -212,6 +218,51 @@ class MemoryStore:
 
     def daily_health(self, days):
         return []
+
+    # hotels
+    def add_hotel_watch(self, **fields):
+        wid = str(uuid.uuid4())
+        row = {"id": wid, "name": None, "active": True, "trip_watch_id": None, "city": "Bangkok",
+               "hotel_query": None, "checkin": "2027-01-12", "checkout": "2027-01-16", "adults": None,
+               "rooms": 1, "min_stars": None, "min_rating": None, "budget_night_myr": None,
+               "check_interval_hours": None, "next_check_at": "2000-01-01T00:00:00+00:00",
+               "consecutive_failures": 0}
+        row.update(fields)
+        self.hotel_watches[wid] = row
+        return wid
+
+    def due_hotel_watches(self, now, limit):
+        return [copy.deepcopy(w) for w in self.hotel_watches.values()
+                if w["active"] and w["next_check_at"] <= now.isoformat()][:limit]
+
+    def update_hotel_watch(self, watch_id, fields):
+        self.hotel_watches[watch_id].update(fields)
+
+    def insert_hotel_observations(self, rows):
+        out = []
+        for r in copy.deepcopy(rows):
+            r["id"] = self._next_id
+            self._next_id += 1
+            self.hotel_observations.append(r)
+            out.append(copy.deepcopy(r))
+        return out
+
+    def insert_hotel_scores(self, rows):
+        self.hotel_scores.extend(copy.deepcopy(rows))
+
+    def hotel_history(self, watch_id, since):
+        ids = {o["id"] for o in self.hotel_observations if o["hotel_watch_id"] == watch_id}
+        return [float(s["total_myr"]) for s in self.hotel_scores if s["observation_id"] in ids and s["total_myr"] is not None]
+
+    def last_hotel_alert(self, watch_id):
+        got = [a for a in self.alerts if a.get("hotel_watch_id") == watch_id]
+        return copy.deepcopy(got[-1]) if got else None
+
+    def fx_rate(self, base, quote, since):
+        return self.fx.get((base, quote))
+
+    def save_fx_rate(self, row):
+        self.fx[(row["base"], row["quote"])] = row["rate"]
 
 
 @pytest.fixture

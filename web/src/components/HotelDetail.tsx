@@ -1,0 +1,272 @@
+import { useEffect, useState } from "react";
+import { day, money } from "../lib/format";
+import { must, supabase } from "../lib/supabase";
+import type { HotelBest, HotelDaily, HotelObservation, HotelWatch, Preferences, Watch } from "../lib/types";
+import { PriceChart } from "./PriceChart";
+import { routeLabel } from "./Radar";
+import { ErrorBox, Section, Spinner, VerdictBadge } from "./ui";
+
+export function hotelLabel(h: HotelWatch): string {
+  return h.hotel_query ? `${h.hotel_query} · ${h.city}` : `Hotels in ${h.city}`;
+}
+
+export function stayDates(h: { checkin: string; checkout: string }): string {
+  const n = Math.round((Date.parse(h.checkout) - Date.parse(h.checkin)) / 86400000);
+  return `${day(h.checkin, false)} – ${day(h.checkout)} · ${n} night${n === 1 ? "" : "s"}`;
+}
+
+/** "RM1,075 (US$239)" when the quote was in another currency. */
+export function hotelPrice(myr: number | null | undefined, quoted: number, currency: string): string {
+  if (currency === "MYR" || myr === null || myr === undefined) return money(quoted, currency);
+  return money(myr);
+}
+
+export function HotelDetail({
+  hotel,
+  best,
+  trip,
+  prefs,
+  onEdit,
+  onChanged,
+  onDeleted,
+}: {
+  hotel: HotelWatch;
+  best: HotelBest | undefined;
+  trip: Watch | undefined;
+  prefs: Preferences | null;
+  onEdit: () => void;
+  onChanged: () => void;
+  onDeleted: () => void;
+}) {
+  const [daily, setDaily] = useState<HotelDaily[] | null>(null);
+  const [list, setList] = useState<HotelObservation[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        const d = must(
+          await supabase().from("hotel_price_daily").select("*").eq("hotel_watch_id", hotel.id).order("day_myt"),
+        ) as HotelDaily[];
+        const recent = must(
+          await supabase()
+            .from("hotel_observations")
+            .select("id,observed_at,hotel_name,stars,rating,reviews,price_nightly,price_total,currency,deal,page_url,rank_in_search")
+            .eq("hotel_watch_id", hotel.id)
+            .order("observed_at", { ascending: false })
+            .limit(40),
+        ) as HotelObservation[];
+        const last = recent[0]?.observed_at;
+        if (live) {
+          setDaily(d);
+          setList(recent.filter((o) => o.observed_at === last).sort((a, b) => a.price_total - b.price_total));
+        }
+      } catch (e) {
+        if (live) setError((e as Error).message);
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [hotel.id, hotel.last_checked_at]);
+
+  const update = async (fields: Partial<HotelWatch>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      must(await supabase().from("hotel_watches").update(fields).eq("id", hotel.id));
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!confirm("Stop watching this hotel? Prices already collected are deleted with it.")) return;
+    setBusy(true);
+    try {
+      must(await supabase().from("hotel_watches").delete().eq("id", hotel.id));
+      onDeleted();
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
+
+  const markBooked = async () => {
+    const guess = best?.total_myr ? String(Math.round(best.total_myr)) : "";
+    const paid = prompt("Booked! What did you pay in RM for the stay? (optional)", guess);
+    if (paid === null) return;
+    const n = Number(paid.replace(/[^\d.]/g, ""));
+    await update({ active: false, booked_at: new Date().toISOString(), booked_price: paid.trim() && n > 0 ? n : null });
+  };
+
+  // Rate used for the best one, to show the rest of the list in RM too.
+  const rate = best?.total_myr && best.price_total ? Number(best.total_myr) / Number(best.price_total) : null;
+  const inMyr = (o: { price_total: number; currency: string }) =>
+    o.currency === "MYR" ? Number(o.price_total) : rate && best && o.currency === best.currency ? Number(o.price_total) * rate : null;
+  const chart = (daily ?? []).map((d) => ({
+    watch_id: d.hotel_watch_id,
+    day_myt: d.day_myt,
+    min_price: Number(d.min_total_myr),
+    currency: "MYR",
+    fares: d.checks,
+  }));
+  const budgetStay = hotel.budget_night_myr && best ? Number(hotel.budget_night_myr) * best.nights : null;
+
+  return (
+    <div className="space-y-3">
+      <div className="card">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold">{hotelLabel(hotel)}</h1>
+            <p className="hint">
+              {hotel.name ? `${hotel.name} · ` : ""}
+              {stayDates(hotel)}
+            </p>
+            {trip && (
+              <a className="hint underline" href={`#/watch/${trip.id}`}>
+                Trip flight: {routeLabel(trip, prefs)}
+              </a>
+            )}
+          </div>
+          {best && <VerdictBadge verdict={best.verdict} confidence={best.confidence} />}
+        </div>
+
+        {best ? (
+          <div className="mt-4">
+            <div className="text-3xl font-bold">{hotelPrice(best.total_myr, best.price_total, best.currency)}</div>
+            <div className="hint">
+              for the stay
+              {best.nightly_myr ? ` · ${money(best.nightly_myr)} a night` : ""}
+              {best.currency !== "MYR" && ` · quoted ${money(best.price_total, best.currency)}`}
+            </div>
+            <div className="mt-1 font-medium">
+              {best.hotel_name}
+              <span className="hint font-normal">
+                {best.stars ? ` · ${best.stars}★` : ""}
+                {best.rating ? ` · ${best.rating} (${best.reviews ?? 0} reviews)` : ""}
+              </span>
+            </div>
+            {best.deal && <p className="mt-1 text-sm text-emerald-700 dark:text-emerald-400">Google: {best.deal}</p>}
+            {best.reasons && best.reasons.length > 0 && (
+              <ul className="mt-3 space-y-1 rounded-xl bg-slate-50 p-3 text-sm dark:bg-slate-950">
+                {best.reasons.map((r, i) => (
+                  <li key={i}>• {r}</li>
+                ))}
+              </ul>
+            )}
+            {best.seller_name && (
+              <div className="mt-3 rounded-xl bg-slate-50 p-3 text-sm dark:bg-slate-950">
+                Cheapest seller: <span className="font-semibold">{best.seller_name}</span>
+                {best.seller_price !== null && ` · ${money(best.seller_price, best.currency)} total`}
+                {(best.sellers ?? []).length > 1 && (
+                  <div className="hint mt-1">
+                    Also:{" "}
+                    {(best.sellers ?? [])
+                      .slice(1, 4)
+                      .map((x) => `${x.name} ${money(x.price, x.currency ?? best.currency)}`)
+                      .join(" · ")}
+                  </div>
+                )}
+              </div>
+            )}
+            <div className="mt-3 space-y-2">
+              {best.seller_url && best.seller_name && (
+                <a className="btn-primary w-full" href={best.seller_url} target="_blank" rel="noreferrer">
+                  Book with {best.seller_name}
+                </a>
+              )}
+              {best.page_url && (
+                <a className={best.seller_url ? "btn-ghost w-full" : "btn-primary w-full"} href={best.page_url} target="_blank" rel="noreferrer">
+                  Compare all prices on Google Hotels
+                </a>
+              )}
+            </div>
+          </div>
+        ) : (
+          <p className="hint mt-3">
+            {hotel.last_checked_at ? "No price yet." : "Prices appear after the next check (usually within the hour)."}
+          </p>
+        )}
+        {hotel.booked_at && (
+          <p className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">
+            Booked on {day(hotel.booked_at.slice(0, 10))}
+            {hotel.booked_price ? ` for ${money(hotel.booked_price)}` : ""}. Checks are stopped.
+          </p>
+        )}
+        {hotel.last_error && hotel.last_status !== "ok" && (
+          <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">{hotel.last_error}</p>
+        )}
+      </div>
+
+      <Section title="Cheapest stay per day" note="Lowest matching total for your dates on each day it was checked, in RM.">
+        {daily === null ? <Spinner /> : <PriceChart daily={chart} budget={budgetStay} />}
+      </Section>
+
+      {list.length > 0 && (
+        <Section title="Hotels from the last check" note="Matching your stars and rating. Tap a price to see every seller.">
+          <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+            {list.slice(0, 15).map((o) => {
+              const myr = inMyr(o);
+              return (
+                <li key={o.id} className="flex items-center justify-between gap-3 py-2">
+                  <div className="min-w-0 text-sm">
+                    <div className="truncate font-medium">{o.hotel_name}</div>
+                    <div className="hint truncate">
+                      {[o.stars ? `${o.stars}★` : null, o.rating ? `${o.rating} (${o.reviews ?? 0})` : null, o.deal]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </div>
+                  </div>
+                  <a
+                    className="shrink-0 text-right font-semibold text-brand-700 dark:text-brand-500"
+                    href={o.page_url ?? "#"}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {myr !== null ? money(myr) : money(o.price_total, o.currency)}
+                  </a>
+                </li>
+              );
+            })}
+          </ul>
+        </Section>
+      )}
+
+      <ErrorBox error={error} />
+      <div className="grid grid-cols-3 gap-2">
+        <button className="btn-ghost" onClick={onEdit} disabled={busy}>
+          Edit
+        </button>
+        <button
+          className="btn-ghost"
+          disabled={busy || !!hotel.booked_at}
+          onClick={() => update(hotel.active ? { active: false } : { active: true, next_check_at: new Date().toISOString() })}
+        >
+          {hotel.active ? "Pause" : "Resume"}
+        </button>
+        <button className="btn-danger" onClick={remove} disabled={busy}>
+          Remove
+        </button>
+      </div>
+      {hotel.booked_at ? (
+        <button
+          className="btn-ghost w-full"
+          disabled={busy}
+          onClick={() => update({ booked_at: null, booked_price: null, active: true, next_check_at: new Date().toISOString() })}
+        >
+          Not booked after all: watch again
+        </button>
+      ) : (
+        <button className="btn-ghost w-full" disabled={busy} onClick={markBooked}>
+          Mark as booked
+        </button>
+      )}
+    </div>
+  );
+}

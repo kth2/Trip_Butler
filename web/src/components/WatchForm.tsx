@@ -55,7 +55,13 @@ export function WatchForm({
     try {
       const row = rowFromForm(f);
       if (watch) {
-        must(await supabase().from("watches").update({ ...row, updated_at: new Date().toISOString() }).eq("id", watch.id));
+        // Search the edited route on the next run, starting from the beginning of its window.
+        must(
+          await supabase()
+            .from("watches")
+            .update({ ...row, updated_at: new Date().toISOString(), next_check_at: new Date().toISOString(), search_cursor: 0 })
+            .eq("id", watch.id),
+        );
         onSaved(watch.id);
       } else {
         const created = must(

@@ -12,7 +12,8 @@ This repository follows the [architecture and build plan](https://claude.ai/arti
 | --- | --- | --- |
 | 1. Collector | done | Server-side price collection for every route you watch, raw prices kept |
 | 2. Flight radar | done | Installable app: route list, price history chart, Buy / Wait verdicts with reasons, alerts on your phone, settings screen |
-| 3 to 6 | next | Opportunity-first search, hotels, attractions and day plans, whole-trip value |
+| 3. Explore | done | "Where can RM X take me?": cheapest destinations for your dates and budget, top ones confirmed with a real flight search, one tap to watch a route. *Check prices now* button |
+| 4 to 6 | next | Hotels, attractions and day plans, whole-trip value |
 
 | Part | Where | What it does |
 | --- | --- | --- |
@@ -46,6 +47,8 @@ This repository follows the [architecture and build plan](https://claude.ai/arti
 4. **Create your login.** In Supabase go to *Authentication > Users > Add user > Create new user*, enter your email and a password, and tick *Auto Confirm User*.
 5. **Run the setup.** In GitHub go to *Actions > Set up or update > Run workflow*. It creates the tables, loads airports, makes the notification keys and publishes the app with your Supabase address.
 6. **Open the app** at https://kth2.github.io/Trip_Butler/, sign in, and install it to your home screen. Then pick your departure airports in *Settings*, turn on notifications, and add routes with *+ Route*.
+
+7. **Let the app start checks (recommended).** GitHub's own hourly schedule is often late or skipped, so the database can start the checker instead. On GitHub open *Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token*, choose *Only select repositories: Trip_Butler*, set *Repository permissions > Actions* to **Read and write**, and generate it. Paste the token in the app under *Settings > Collector > GitHub token*. This also makes *Check prices now* and Explore searches start within a few minutes.
 
 The hourly *Collect flight prices* workflow does the rest. A route needs about 10 checks of history before it gets a Buy or Wait verdict, so expect the first verdicts after a few days.
 

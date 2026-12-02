@@ -44,7 +44,15 @@ jobs:
       - name: Load airports
         run: butler sync-airports
       - name: Make notification keys
-        run: python -c "from butler_collector.store import SupabaseStore; from butler_collector.push import ensure_keys; ensure_keys(SupabaseStore.from_env())"
+        run: |
+          python - <<'PY'
+          import os
+          from butler_collector.push import ensure_keys
+          from butler_collector.store import SupabaseStore
+          store = SupabaseStore.from_env()
+          ensure_keys(store)
+          store.set_config("github_repo", os.environ["GITHUB_REPOSITORY"], secret=False)
+          PY
 
   publish-app:
     needs: database

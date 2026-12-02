@@ -79,3 +79,35 @@ describe("supabase url", () => {
       expect(normalizeUrl(u)).toBe("https://x.supabase.co");
   });
 });
+
+import { rankDestinations, watchFromResult } from "./explore";
+import type { ExploreResult } from "./types";
+
+const row = (o: Partial<ExploreResult>): ExploreResult => ({
+  id: 1, request_id: "r", origin: "KUL", destination_airport: "BKK", destination_name: "Bangkok", country: "Thailand",
+  depart_date: "2027-03-10", return_date: "2027-03-15", price: 500, currency: "MYR", airline: null, stops: 0,
+  duration_minutes: null, image_url: null, confirmed_observation_id: null, confirmed_price: null, confirmed_at: null,
+  confirm_error: null, ...o,
+});
+
+describe("explore ranking", () => {
+  it("one row per destination, confirmed fare wins, sorted, budget filtered", () => {
+    const rows = [
+      row({ id: 1, price: 400 }),
+      row({ id: 2, price: 450, confirmed_price: 470 }),
+      row({ id: 3, destination_airport: "TPE", destination_name: "Taipei", price: 900 }),
+      row({ id: 4, destination_airport: "NRT", destination_name: "Tokyo", price: 2500 }),
+      row({ id: 5, destination_airport: "HKT", destination_name: "Phuket", price: null }),
+    ];
+    const { within, over } = rankDestinations(rows, 1000);
+    expect(within.map((d) => d.key)).toEqual(["BKK", "TPE"]);
+    expect(within[0]).toMatchObject({ price: 470, confirmed: true, options: 2 });
+    expect(over).toBe(1);
+    expect(rankDestinations(rows, null).within).toHaveLength(3);
+  });
+
+  it("prefills a watch around the found dates", () => {
+    const w = watchFromResult(row({ depart_date: "2099-03-10", return_date: "2099-03-15" }));
+    expect(w).toMatchObject({ destination: "BKK", origins: ["KUL"], depart_from: "2099-03-03", depart_to: "2099-03-17", trip_nights_min: 5 });
+  });
+});

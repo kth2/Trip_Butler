@@ -44,6 +44,10 @@ class Store(Protocol):
     def get_config(self, keys: list[str]) -> dict[str, str]: ...
     def set_config(self, key: str, value: str, secret: bool) -> None: ...
     def daily_health(self, days: int) -> list[dict[str, Any]]: ...
+    def pending_explore_requests(self, limit: int) -> list[dict[str, Any]]: ...
+    def update_explore_request(self, request_id: str, fields: dict[str, Any]) -> None: ...
+    def insert_explore_results(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]: ...
+    def update_explore_result(self, result_id: int, fields: dict[str, Any]) -> None: ...
 
 
 def normalize_url(url: str) -> str:
@@ -256,3 +260,31 @@ class SupabaseStore:
 
     def daily_health(self, days: int) -> list[dict[str, Any]]:
         return self._req("GET", "collector_daily_health", {"select": "*", "limit": str(days)})
+
+    # -- explore (phase 3) --------------------------------------------------
+    def pending_explore_requests(self, limit: int) -> list[dict[str, Any]]:
+        """Pending requests, plus any stuck 'running' for over 30 minutes."""
+        from datetime import timedelta, timezone
+
+        stale = (datetime.now(timezone.utc) - timedelta(minutes=30)).isoformat()
+        return self._req(
+            "GET",
+            "explore_requests",
+            {
+                "select": "*",
+                "or": f"(status.eq.pending,and(status.eq.running,started_at.lt.{stale}))",
+                "order": "created_at.asc",
+                "limit": str(limit),
+            },
+        )
+
+    def update_explore_request(self, request_id: str, fields: dict[str, Any]) -> None:
+        self._req("PATCH", "explore_requests", {"id": f"eq.{request_id}"}, fields, "return=minimal")
+
+    def insert_explore_results(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if not rows:
+            return []
+        return self._req("POST", "explore_results", {"select": "*"}, rows, "return=representation")
+
+    def update_explore_result(self, result_id: int, fields: dict[str, Any]) -> None:
+        self._req("PATCH", "explore_results", {"id": f"eq.{result_id}"}, fields, "return=minimal")

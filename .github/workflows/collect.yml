@@ -12,6 +12,10 @@ on:
         description: "Search but store nothing"
         type: boolean
         default: false
+      reason:
+        description: "Who started this run (app, schedule, manual)"
+        required: false
+        default: manual
 
 concurrency:
   group: collector
@@ -31,7 +35,7 @@ jobs:
       SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
       APP_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
       DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
-      TRIGGER: ${{ github.event_name }}
+      TRIGGER: ${{ inputs.reason && format('dispatch:{0}', inputs.reason) || github.event_name }}
     steps:
       - name: Check secrets
         id: secrets

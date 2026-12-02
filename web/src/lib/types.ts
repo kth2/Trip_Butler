@@ -144,3 +144,45 @@ export interface CollectorRun {
   searches_failed: number;
   observations_written: number;
 }
+
+export type Region = "anywhere" | "asia" | "europe" | "oceania" | "africa" | "north_america" | "south_america";
+
+export interface ExploreRequest {
+  id: string;
+  created_at: string;
+  origins: string[] | null;
+  region: Region;
+  depart_from: string;
+  depart_to: string;
+  nights_min: number | null;
+  nights_max: number | null;
+  one_way: boolean;
+  budget_myr: number | null;
+  adults: number | null;
+  status: "pending" | "running" | "done" | "failed";
+  error: string | null;
+  finished_at: string | null;
+  searches: number;
+  destinations: number;
+}
+
+export interface ExploreResult {
+  id: number;
+  request_id: string;
+  origin: string;
+  destination_airport: string | null;
+  destination_name: string;
+  country: string | null;
+  depart_date: string;
+  return_date: string | null;
+  price: number | null;
+  currency: string | null;
+  airline: string | null;
+  stops: number | null;
+  duration_minutes: number | null;
+  image_url: string | null;
+  confirmed_observation_id: number | null;
+  confirmed_price: number | null;
+  confirmed_at: string | null;
+  confirm_error: string | null;
+}

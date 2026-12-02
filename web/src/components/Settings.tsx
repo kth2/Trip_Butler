@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { currentSubscription, disablePush, enablePush, pushSupported } from "../lib/push";
 import { must, supabase } from "../lib/supabase";
 import type { Preferences } from "../lib/types";
+import { startCollector } from "./Explore";
 import { OriginChips, useDepartureAirports } from "./AirportPicker";
 import { ErrorBox, Field, Section } from "./ui";
 
@@ -46,13 +47,28 @@ export function Settings({ prefs, onSaved, onSignOut }: { prefs: Preferences; on
   const [busy, setBusy] = useState(false);
   const [pushOn, setPushOn] = useState<boolean | null>(null);
   const [pushMsg, setPushMsg] = useState<string | null>(null);
+  const [tokenSaved, setTokenSaved] = useState<boolean | null>(null);
+  const [token, setToken] = useState("");
+  const [runMsg, setRunMsg] = useState<string | null>(null);
   const countries = (d.departure_countries as string[]) ?? [];
   const departures = useDepartureAirports(countries);
 
   useEffect(() => setD(toDraft(prefs)), [prefs]);
   useEffect(() => {
     currentSubscription().then((s) => setPushOn(!!s)).catch(() => setPushOn(false));
+    supabase()
+      .rpc("github_token_saved")
+      .then(({ data }) => setTokenSaved(!!data));
   }, []);
+
+  const saveToken = async () => {
+    setRunMsg(null);
+    const { error } = await supabase().rpc("set_github_token", { token: token.trim() });
+    if (error) return setRunMsg(error.message);
+    setToken("");
+    setTokenSaved(!!token.trim());
+    setRunMsg(token.trim() ? "Token saved. Checks now start on time, and Check now works." : "Token removed.");
+  };
 
   const set = (k: string, v: Draft[string]) => {
     setSaved(false);
@@ -207,6 +223,28 @@ export function Settings({ prefs, onSaved, onSignOut }: { prefs: Preferences; on
 
       <Section title="Collector">
         <div className="grid grid-cols-2 gap-3">{num("load")}</div>
+        <button className="btn-ghost w-full" onClick={async () => setRunMsg(await startCollector())}>
+          Check prices now
+        </button>
+        <Field
+          label={tokenSaved ? "GitHub token: saved" : "GitHub token"}
+          hint="Lets the app start the price checker on schedule and on demand. Stored in your database and never shown again."
+        >
+          <div className="flex gap-2">
+            <input
+              className="input"
+              type="password"
+              autoComplete="off"
+              placeholder={tokenSaved ? "Paste a new token to replace it" : "github_pat_…"}
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+            />
+            <button className="btn-primary px-4" onClick={saveToken} disabled={!token.trim()}>
+              Save
+            </button>
+          </div>
+        </Field>
+        {runMsg && <p className="text-sm">{runMsg}</p>}
       </Section>
 
       <ErrorBox error={error} />

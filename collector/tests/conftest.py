@@ -41,6 +41,8 @@ DB_DEFAULT_PREFERENCES: dict[str, Any] = {
     "alert_cooldown_hours": 24,
     "alert_min_drop_pct": 5,
     "alerts_enabled": True,
+    "explore_searches_per_request": 6,
+    "explore_confirm_top": 5,
 }
 
 AIRPORTS = [
@@ -63,6 +65,8 @@ class MemoryStore:
         self.subs: list[dict[str, Any]] = []
         self.config: dict[str, tuple[str, bool]] = {}
         self._next_id = 1
+        self.explore_requests: dict[str, dict[str, Any]] = {}
+        self.explore_results: list[dict[str, Any]] = []
 
     def get_preferences(self):
         return copy.deepcopy(self.prefs)
@@ -182,6 +186,23 @@ class MemoryStore:
 
     def delete_push_subscription(self, sub_id):
         self.subs = [s for s in self.subs if s["id"] != sub_id]
+
+    def pending_explore_requests(self, limit):
+        return [copy.deepcopy(r) for r in self.explore_requests.values() if r["status"] == "pending"][:limit]
+
+    def update_explore_request(self, request_id, fields):
+        self.explore_requests[request_id].update(fields)
+
+    def insert_explore_results(self, rows):
+        out = []
+        for r in copy.deepcopy(rows):
+            r["id"] = len(self.explore_results) + 1
+            self.explore_results.append(r)
+            out.append(copy.deepcopy(r))
+        return out
+
+    def update_explore_result(self, result_id, fields):
+        self.explore_results[result_id - 1].update(fields)
 
     def get_config(self, keys):
         return {k: v for k, (v, _) in self.config.items() if k in keys}

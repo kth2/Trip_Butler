@@ -2,6 +2,7 @@ import type { Session } from "@supabase/supabase-js";
 import { useCallback, useEffect, useState } from "react";
 import { Alerts } from "./components/Alerts";
 import { Connect, NotOwner, SignIn } from "./components/Auth";
+import { Explore } from "./components/Explore";
 import { Radar } from "./components/Radar";
 import { Settings } from "./components/Settings";
 import { ErrorBox, Spinner } from "./components/ui";
@@ -146,6 +147,9 @@ export default function App() {
         onDeleted={async () => { await reload(); go("/"); }}
       />
     );
+  } else if (tab === "explore") {
+    title = "Explore";
+    screen = <Explore prefs={data.prefs} onWatched={async (id) => { await reload(); go(`/watch/${id}`); }} />;
   } else if (tab === "alerts") {
     title = "Alerts";
     screen = <Alerts alerts={data.alerts} onChanged={reload} />;
@@ -167,7 +171,7 @@ export default function App() {
   }
 
   const NavItem = ({ to, label, icon, badge }: { to: string; label: string; icon: string; badge?: number }) => {
-    const active = to === "/" ? !["alerts", "settings"].includes(tab) : tab === to.slice(1);
+    const active = to === "/" ? !["alerts", "settings", "explore"].includes(tab) : tab === to.slice(1);
     return (
       <a
         href={`#${to}`}
@@ -186,7 +190,7 @@ export default function App() {
     );
   };
 
-  const isRoot = !parts[0] || ["alerts", "settings", "radar"].includes(parts[0]);
+  const isRoot = !parts[0] || ["alerts", "settings", "radar", "explore"].includes(parts[0]);
   return (
     <div className="mx-auto min-h-screen max-w-xl pb-24">
       <header className="sticky top-0 z-20 flex items-center gap-2 bg-slate-50/90 px-4 pb-2 pt-[max(env(safe-area-inset-top),0.75rem)] backdrop-blur dark:bg-[#0b1220]/90">
@@ -197,7 +201,7 @@ export default function App() {
         )}
         <h1 className="flex-1 text-xl font-bold">{title}</h1>
         {loading && <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-brand-600" />}
-        {tab !== "settings" && parts[0] !== "new" && !parts[2] && (
+        {tab !== "settings" && tab !== "explore" && parts[0] !== "new" && !parts[2] && (
           <button className="btn-primary px-3 py-1.5 text-sm" onClick={() => go("/new")}>
             + Route
           </button>
@@ -210,6 +214,7 @@ export default function App() {
       <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur dark:border-slate-800 dark:bg-slate-950/95">
         <div className="mx-auto flex max-w-xl">
           <NavItem to="/" label="Radar" icon="◎" />
+          <NavItem to="/explore" label="Explore" icon="✈︎" />
           <NavItem to="/alerts" label="Alerts" icon="🔔" badge={unread} />
           <NavItem to="/settings" label="Settings" icon="⚙︎" />
         </div>

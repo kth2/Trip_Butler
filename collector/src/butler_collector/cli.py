@@ -166,12 +166,24 @@ def cmd_run(a: argparse.Namespace) -> int:
     from butler_collector.push import WebPusher, ensure_keys
     from butler_collector.runner import run_once
 
+    import os
+
+    from butler_collector.explore import process_explore_requests
+
     store = _store()
+    source = _source()
     if not a.dry_run:
         ensure_keys(store)  # so the app can offer notifications from day one
+        repo = os.environ.get("GITHUB_REPOSITORY")
+        if repo:  # lets the app's "Check now" button start this workflow
+            store.set_config("github_repo", repo, secret=False)
+        try:
+            process_explore_requests(store, source)
+        except Exception as e:  # never let explore problems stop price collection
+            logging.getLogger(__name__).exception("Explore requests failed: %s", e)
     stats = run_once(
         store,
-        _source(),
+        source,
         pusher=None if a.dry_run else WebPusher(store),
         trigger=a.trigger,
         max_watches=a.max_watches,

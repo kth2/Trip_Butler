@@ -195,3 +195,21 @@ def test_edited_route_hides_old_destination_fares(psql):
     psql(f"insert into flight_observations (watch_id, source, origin, destination, trip_type, depart_date, adults, cabin, price, currency) "
          f"values ('{wid}', 'fli', 'PEN', 'TPE', 'round_trip', '2027-01-10', 1, 'economy', 700, 'MYR')")
     assert psql(f"select destination || price from watch_best_current where watch_id = '{wid}'") == "TPE700.00"
+
+
+def test_explore_tables_and_check_now(psql):
+    assert psql(as_user(OWNER, "insert into explore_requests (depart_from, depart_to, budget_myr) values ('2027-03-01','2027-03-31',1500) returning status")).splitlines()[-1] == "pending"
+    assert psql(as_user(STRANGER, "select count(*) from explore_requests")).splitlines()[-1] == "0"
+    # Token is write-only: saved, reported as saved, never readable.
+    assert psql(as_user(OWNER, "select github_token_saved()")).splitlines()[-1] == "f"
+    psql(as_user(OWNER, "select set_github_token('ghp_secret')"))
+    assert psql(as_user(OWNER, "select github_token_saved()")).splitlines()[-1] == "t"
+    assert psql(as_user(OWNER, "select count(*) from app_config where key = 'github_token'")).splitlines()[-1] == "0"
+    with pytest.raises(subprocess.CalledProcessError):
+        psql(as_user(STRANGER, "select set_github_token('evil')"))
+    assert psql(as_user(STRANGER, "select run_collector_now()")).splitlines()[-1] == "not_owner"
+    # No repo recorded yet -> nothing sent.
+    assert psql(as_user(OWNER, "select run_collector_now()")).splitlines()[-1] == "missing_token"
+    psql("insert into app_config (key, value) values ('github_repo', 'kth2/Trip_Butler')")
+    # pg_net isn't installed in this test database.
+    assert psql(as_user(OWNER, "select run_collector_now()")).splitlines()[-1] == "unavailable"

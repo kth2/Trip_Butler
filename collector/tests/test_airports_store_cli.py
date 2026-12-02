@@ -23,6 +23,8 @@ def test_parse_airports_filters_by_country_and_type():
     assert rows[0]["scheduled_service"] is True
     assert rows[0]["latitude"] == pytest.approx(2.745)
     assert [r["iata_code"] for r in parse_airports(CSV, ["MY", "SG"])] == ["KUL", "PEN", "SIN"]
+    # Destinations: every scheduled airport worldwide is added for search.
+    assert [r["iata_code"] for r in parse_airports(CSV, ["MY"], destinations=True)] == ["BKK", "KUL", "PEN", "SIN"]
 
 
 def make_store(handler):
@@ -47,19 +49,49 @@ def test_store_sends_service_key_and_filters_due_watches():
     assert "next_check_at=lte.2026-12-02T00%3A00%3A00%2B00%3A00" in seen["url"]
 
 
+def test_new_style_secret_key_goes_only_in_apikey_header():
+    seen = {}
+
+    def handler(request):
+        seen.update(request.headers)
+        return httpx.Response(200, json=[{"id": 1}])
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    SupabaseStore("https://x.supabase.co", "sb_secret_abc", client=client).get_preferences()
+    assert seen["apikey"] == "sb_secret_abc" and "authorization" not in seen
+
+
 def test_store_bulk_inserts_observations_and_raises_on_error():
     bodies = []
 
     def ok(request):
-        bodies.append(json.loads(request.content))
-        return httpx.Response(201)
+        body = json.loads(request.content)
+        bodies.append(body)
+        assert request.headers["prefer"] == "return=representation"
+        return httpx.Response(201, json=[{**r, "id": i} for i, r in enumerate(body, 1)])
 
-    assert make_store(ok).insert_observations([{"price": 1}, {"price": 2}]) == 2
+    assert make_store(ok).insert_observations([{"price": 1}, {"price": 2}]) == [{"price": 1, "id": 1}, {"price": 2, "id": 2}]
     assert bodies == [[{"price": 1}, {"price": 2}]]
-    assert make_store(ok).insert_observations([]) == 0
+    assert make_store(ok).insert_observations([]) == []
 
     with pytest.raises(StoreError, match="401"):
         make_store(lambda r: httpx.Response(401, text="bad key")).get_preferences()
+
+
+def test_comparables_query_uses_both_date_bounds():
+    from datetime import date, datetime, timezone
+
+    seen = {}
+
+    def handler(request):
+        seen["params"] = request.url.params.multi_items()
+        return httpx.Response(200, json=[])
+
+    o = {"origin": "KUL", "destination": "BKK", "trip_type": "round_trip", "cabin": "economy", "adults": 2}
+    make_store(handler).comparable_observations(o, date(2027, 3, 1), date(2027, 3, 31), datetime(2026, 6, 1, tzinfo=timezone.utc))
+    p = seen["params"]
+    assert ("depart_date", "gte.2027-03-01") in p and ("depart_date", "lte.2027-03-31") in p
+    assert ("adults", "eq.2") in p and ("rank_in_search", "eq.1") in p
 
 
 def test_settings_assignments_parse_types():

@@ -107,6 +107,8 @@ class RunStats:
     searches_attempted: int = 0
     searches_failed: int = 0
     observations_written: int = 0
+    scored: int = 0
+    alerts: int = 0
     errors: list[dict[str, Any]] = field(default_factory=list)
 
     @property

@@ -9,3 +9,5 @@ venv/
 node_modules/
 dist/
 supabase/.temp/
+web/dist/
+web/.env.local

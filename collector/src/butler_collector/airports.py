@@ -1,8 +1,9 @@
 """Departure airport list from OurAirports (public domain): https://ourairports.com/data/
 
-Only countries listed in preferences.departure_countries are synced (MY by
-default, add SG for Singapore). Destination codes are not limited to this
-table: any airport fli knows can be a destination.
+All airports with an IATA code in preferences.departure_countries (MY by
+default, add SG for Singapore) are synced, plus every airport worldwide with
+scheduled flights so the app can search destinations by name. Departure
+choices are still limited to departure_countries.
 """
 
 from __future__ import annotations
@@ -19,14 +20,19 @@ DEFAULT_URL = "https://davidmegginson.github.io/ourairports-data/airports.csv"
 AIRPORT_TYPES = {"large_airport", "medium_airport", "small_airport"}
 
 
-def parse_airports(csv_text: str, countries: list[str]) -> list[dict[str, Any]]:
+def parse_airports(csv_text: str, countries: list[str], destinations: bool = False) -> list[dict[str, Any]]:
+    """Airports in `countries`; with destinations=True, also every airport
+    elsewhere that has scheduled flights (so the app can search destinations)."""
     wanted = {c.upper() for c in countries}
     now = datetime.now(timezone.utc).isoformat()
     rows = []
     for r in csv.DictReader(io.StringIO(csv_text)):
         country = (r.get("iso_country") or "").upper()
         iata = (r.get("iata_code") or "").strip().upper()
-        if country not in wanted or len(iata) != 3 or r.get("type") not in AIRPORT_TYPES:
+        if len(iata) != 3 or r.get("type") not in AIRPORT_TYPES:
+            continue
+        scheduled = (r.get("scheduled_service") or "").lower() == "yes"
+        if country not in wanted and not (destinations and scheduled):
             continue
 
         def num(key: str) -> float | None:
@@ -44,7 +50,7 @@ def parse_airports(csv_text: str, countries: list[str]) -> list[dict[str, Any]]:
                 "region": r.get("iso_region") or None,
                 "country_code": country,
                 "airport_type": r.get("type"),
-                "scheduled_service": (r.get("scheduled_service") or "").lower() == "yes",
+                "scheduled_service": scheduled,
                 "latitude": num("latitude_deg"),
                 "longitude": num("longitude_deg"),
                 "source": "ourairports",

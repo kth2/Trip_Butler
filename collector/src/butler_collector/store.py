@@ -8,7 +8,7 @@ the app.
 from __future__ import annotations
 
 import os
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Iterable, Protocol
 
 import httpx
@@ -30,7 +30,19 @@ class Store(Protocol):
     def delete_watch(self, watch_id: str) -> None: ...
     def start_run(self, source: str, trigger: str) -> str: ...
     def finish_run(self, run_id: str, fields: dict[str, Any]) -> None: ...
-    def insert_observations(self, rows: list[dict[str, Any]]) -> int: ...
+    def insert_observations(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]: ...
+    def comparable_observations(self, obs: dict[str, Any], start: date, end: date, since: datetime) -> list[dict[str, Any]]: ...
+    def upsert_scores(self, rows: list[dict[str, Any]]) -> None: ...
+    def score_id(self, observation_id: int, engine_version: str) -> int | None: ...
+    def recent_observations(self, since: datetime, limit: int) -> list[dict[str, Any]]: ...
+    def last_alert(self, watch_id: str) -> dict[str, Any] | None: ...
+    def create_alert(self, fields: dict[str, Any]) -> dict[str, Any]: ...
+    def update_alert(self, alert_id: str, fields: dict[str, Any]) -> None: ...
+    def push_subscriptions(self) -> list[dict[str, Any]]: ...
+    def update_push_subscription(self, sub_id: str, fields: dict[str, Any]) -> None: ...
+    def delete_push_subscription(self, sub_id: str) -> None: ...
+    def get_config(self, keys: list[str]) -> dict[str, str]: ...
+    def set_config(self, key: str, value: str, secret: bool) -> None: ...
     def daily_health(self, days: int) -> list[dict[str, Any]]: ...
 
 
@@ -44,11 +56,10 @@ class SupabaseStore:
             raise StoreError("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set.")
         self._client = client or httpx.Client(timeout=30)
         self._base = url.rstrip("/") + "/rest/v1"
-        self._headers = {
-            "apikey": service_key,
-            "Authorization": f"Bearer {service_key}",
-            "Content-Type": "application/json",
-        }
+        self._headers = {"apikey": service_key, "Content-Type": "application/json"}
+        if not service_key.startswith("sb_"):
+            # Legacy JWT keys also go in Authorization; new sb_secret_ keys only in apikey.
+            self._headers["Authorization"] = f"Bearer {service_key}"
 
     @classmethod
     def from_env(cls) -> "SupabaseStore":
@@ -59,7 +70,7 @@ class SupabaseStore:
         self,
         method: str,
         table: str,
-        params: dict[str, str] | None = None,
+        params: dict[str, str] | list[tuple[str, str]] | None = None,
         json: Any = None,
         prefer: str | None = None,
     ) -> Any:
@@ -103,15 +114,14 @@ class SupabaseStore:
         )
 
     def upsert_airports(self, rows: list[dict[str, Any]]) -> int:
-        if not rows:
-            return 0
-        self._req(
-            "POST",
-            "airports",
-            {"on_conflict": "iata_code"},
-            rows,
-            "resolution=merge-duplicates,return=minimal",
-        )
+        for i in range(0, len(rows), 1000):
+            self._req(
+                "POST",
+                "airports",
+                {"on_conflict": "iata_code"},
+                rows[i : i + 1000],
+                "resolution=merge-duplicates,return=minimal",
+            )
         return len(rows)
 
     # -- watches -----------------------------------------------------------
@@ -151,11 +161,88 @@ class SupabaseStore:
     def finish_run(self, run_id: str, fields: dict[str, Any]) -> None:
         self._req("PATCH", "collector_runs", {"id": f"eq.{run_id}"}, fields, "return=minimal")
 
-    def insert_observations(self, rows: list[dict[str, Any]]) -> int:
+    def insert_observations(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Insert raw rows; returns them with their new ids."""
         if not rows:
-            return 0
-        self._req("POST", "flight_observations", None, rows, "return=minimal")
-        return len(rows)
+            return []
+        return self._req("POST", "flight_observations", {"select": "*"}, rows, "return=representation")
+
+    def comparable_observations(
+        self, obs: dict[str, Any], start: date, end: date, since: datetime
+    ) -> list[dict[str, Any]]:
+        params = [
+            ("select", "price,currency,stops,trip_type,adults,children,infants_in_seat,"
+             "bags_wanted,checked_bags_wanted,price_includes_bags"),
+            ("origin", f"eq.{obs['origin']}"),
+            ("destination", f"eq.{obs['destination']}"),
+            ("trip_type", f"eq.{obs['trip_type']}"),
+            ("cabin", f"eq.{obs['cabin']}"),
+            ("adults", f"eq.{int(obs['adults'])}"),
+            ("children", f"eq.{int(obs.get('children') or 0)}"),
+            ("infants_in_seat", f"eq.{int(obs.get('infants_in_seat') or 0)}"),
+            ("infants_on_lap", f"eq.{int(obs.get('infants_on_lap') or 0)}"),
+            ("rank_in_search", "eq.1"),
+            ("depart_date", f"gte.{start.isoformat()}"),
+            ("depart_date", f"lte.{end.isoformat()}"),
+            ("observed_at", f"gte.{since.isoformat()}"),
+            ("limit", "5000"),
+        ]
+        return self._req("GET", "flight_observations", params)
+
+    def recent_observations(self, since: datetime, limit: int) -> list[dict[str, Any]]:
+        return self._req(
+            "GET",
+            "flight_observations",
+            {"select": "*", "observed_at": f"gte.{since.isoformat()}", "order": "observed_at.asc", "limit": str(limit)},
+        )
+
+    def upsert_scores(self, rows: list[dict[str, Any]]) -> None:
+        if rows:
+            self._req(
+                "POST", "flight_scores", {"on_conflict": "observation_id,engine_version"}, rows,
+                "resolution=merge-duplicates,return=minimal",
+            )
+
+    def score_id(self, observation_id: int, engine_version: str) -> int | None:
+        rows = self._req(
+            "GET", "flight_scores",
+            {"select": "id", "observation_id": f"eq.{observation_id}", "engine_version": f"eq.{engine_version}"},
+        )
+        return rows[0]["id"] if rows else None
+
+    # -- alerts and push ----------------------------------------------------
+    def last_alert(self, watch_id: str) -> dict[str, Any] | None:
+        rows = self._req(
+            "GET", "alerts",
+            {"select": "*", "watch_id": f"eq.{watch_id}", "order": "created_at.desc", "limit": "1"},
+        )
+        return rows[0] if rows else None
+
+    def create_alert(self, fields: dict[str, Any]) -> dict[str, Any]:
+        return self._req("POST", "alerts", None, fields, "return=representation")[0]
+
+    def update_alert(self, alert_id: str, fields: dict[str, Any]) -> None:
+        self._req("PATCH", "alerts", {"id": f"eq.{alert_id}"}, fields, "return=minimal")
+
+    def push_subscriptions(self) -> list[dict[str, Any]]:
+        return self._req("GET", "push_subscriptions", {"select": "*"})
+
+    def update_push_subscription(self, sub_id: str, fields: dict[str, Any]) -> None:
+        self._req("PATCH", "push_subscriptions", {"id": f"eq.{sub_id}"}, fields, "return=minimal")
+
+    def delete_push_subscription(self, sub_id: str) -> None:
+        self._req("DELETE", "push_subscriptions", {"id": f"eq.{sub_id}"}, None, "return=minimal")
+
+    def get_config(self, keys: list[str]) -> dict[str, str]:
+        rows = self._req("GET", "app_config", {"select": "key,value", "key": _in(keys)})
+        return {r["key"]: r["value"] for r in rows}
+
+    def set_config(self, key: str, value: str, secret: bool) -> None:
+        self._req(
+            "POST", "app_config", {"on_conflict": "key"},
+            {"key": key, "value": value, "secret": secret, "updated_at": datetime.now().astimezone().isoformat()},
+            "resolution=merge-duplicates,return=minimal",
+        )
 
     def daily_health(self, days: int) -> list[dict[str, Any]]:
         return self._req("GET", "collector_daily_health", {"select": "*", "limit": str(days)})

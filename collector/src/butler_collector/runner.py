@@ -13,6 +13,7 @@ import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
 
+from butler_collector.engine import score_and_alert
 from butler_collector.models import RunStats
 from butler_collector.planner import plan_searches
 from butler_collector.settings import WatchConfigError, resolve_watch
@@ -41,6 +42,8 @@ def run_once(
     deadline_seconds: float | None = None,
     sleep: Callable[[float], None] = time.sleep,
     dry_run: bool = False,
+    score: bool = True,
+    pusher: Any | None = None,
 ) -> RunStats | None:
     """Check due watches. Returns None when nothing was due (no run row is written)."""
     now = now or datetime.now(timezone.utc)
@@ -117,8 +120,20 @@ def run_once(
                     log.info("  %s %s-%s %s %s", r["depart_date"], r["origin"], r["destination"], r["price"], r["currency"])
                 continue
 
-            written = store.insert_observations(rows)
+            inserted = store.insert_observations(rows)
+            written = len(inserted)
             stats.observations_written += written
+            if score and inserted:
+                try:
+                    result = score_and_alert(
+                        store, prefs, wid, resolved.name, resolved.budget_myr, inserted, now, pusher
+                    )
+                    stats.scored += result["scored"]
+                    if result["alert"]:
+                        stats.alerts += 1
+                except Exception as e:  # scoring problems must not lose collected prices
+                    log.exception("Scoring failed for watch %s", wid)
+                    _err(stats, wid, f"scoring: {type(e).__name__}: {e}")
             if failed == 0:
                 status = "ok"
             elif failed < len(queries):
@@ -158,5 +173,7 @@ def _run_fields(stats: RunStats, status: str) -> dict[str, Any]:
         "searches_attempted": stats.searches_attempted,
         "searches_failed": stats.searches_failed,
         "observations_written": stats.observations_written,
+        "scores_written": stats.scored,
+        "alerts_created": stats.alerts,
         "errors": stats.errors[:100],
     }

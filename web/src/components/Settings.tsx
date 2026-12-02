@@ -1,0 +1,223 @@
+import { useEffect, useState } from "react";
+import { currentSubscription, disablePush, enablePush, pushSupported } from "../lib/push";
+import { must, supabase } from "../lib/supabase";
+import type { Preferences } from "../lib/types";
+import { OriginChips, useDepartureAirports } from "./AirportPicker";
+import { ErrorBox, Field, Section } from "./ui";
+
+type Draft = Record<string, string | boolean | string[]>;
+
+const NUMERIC: { key: keyof Preferences; label: string; hint?: string; nullable?: boolean; section: string }[] = [
+  { key: "adults", label: "Adults", section: "trav" },
+  { key: "children", label: "Children (2–11)", section: "trav" },
+  { key: "infants_in_seat", label: "Infants with seat", section: "trav" },
+  { key: "infants_on_lap", label: "Infants on lap", section: "trav" },
+  { key: "budget_myr", label: "Budget per trip (RM)", hint: "Empty = flexible, best value", nullable: true, section: "trip" },
+  { key: "trip_nights_min", label: "Shortest trip (nights)", hint: "Empty = flexible", nullable: true, section: "trip" },
+  { key: "trip_nights_max", label: "Longest trip (nights)", hint: "Empty = flexible", nullable: true, section: "trip" },
+  { key: "window_start_days", label: "Watch from (days ahead)", section: "trip" },
+  { key: "window_end_days", label: "Watch until (days ahead)", section: "trip" },
+  { key: "checked_bags", label: "Checked bags each", section: "trip" },
+  { key: "buy_percentile", label: "Buy when in cheapest (%)", hint: "Of fares seen for that route and month", section: "engine" },
+  { key: "min_comparable_medium", label: "Fares needed for a verdict", section: "engine" },
+  { key: "min_comparable_high", label: "Fares needed for high confidence", section: "engine" },
+  { key: "history_days", label: "Compare with last (days)", section: "engine" },
+  { key: "checked_bag_fee_myr", label: "Checked bag fee estimate (RM)", hint: "Per bag, per person, per flight", section: "engine" },
+  { key: "stop_penalty_myr", label: "Cost of each stop (RM)", hint: "Makes direct flights win ties", section: "engine" },
+  { key: "alert_cooldown_hours", label: "Quiet time between alerts (h)", section: "alerts" },
+  { key: "alert_min_drop_pct", label: "Alert again sooner if price drops (%)", section: "alerts" },
+  { key: "searches_per_check", label: "Searches per check", hint: "More covers more dates but asks Google more often", section: "load" },
+  { key: "results_per_search", label: "Fares kept per search", section: "load" },
+];
+
+function toDraft(p: Preferences): Draft {
+  const d: Draft = {};
+  for (const [k, v] of Object.entries(p)) {
+    d[k] = Array.isArray(v) ? v.map(String) : typeof v === "boolean" ? v : v === null ? "" : String(v);
+  }
+  d.flexible_nights_options = p.flexible_nights_options.join(", ");
+  return d;
+}
+
+export function Settings({ prefs, onSaved, onSignOut }: { prefs: Preferences; onSaved: () => void; onSignOut: () => void }) {
+  const [d, setD] = useState<Draft>(toDraft(prefs));
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [pushOn, setPushOn] = useState<boolean | null>(null);
+  const [pushMsg, setPushMsg] = useState<string | null>(null);
+  const countries = (d.departure_countries as string[]) ?? [];
+  const departures = useDepartureAirports(countries);
+
+  useEffect(() => setD(toDraft(prefs)), [prefs]);
+  useEffect(() => {
+    currentSubscription().then((s) => setPushOn(!!s)).catch(() => setPushOn(false));
+  }, []);
+
+  const set = (k: string, v: Draft[string]) => {
+    setSaved(false);
+    setD((s) => ({ ...s, [k]: v }));
+  };
+
+  const save = async () => {
+    setError(null);
+    const row: Record<string, unknown> = {
+      default_origins: d.default_origins,
+      departure_countries: d.departure_countries,
+      cabin: d.cabin,
+      max_stops: d.max_stops,
+      baggage: d.baggage,
+      check_interval_hours: Number(d.check_interval_hours),
+      alerts_enabled: d.alerts_enabled,
+      updated_at: new Date().toISOString(),
+    };
+    for (const f of NUMERIC) {
+      const raw = String(d[f.key] ?? "").trim();
+      if (raw === "") {
+        if (!f.nullable) return setError(`${f.label} can't be empty.`);
+        row[f.key] = null;
+      } else if (Number.isNaN(Number(raw))) {
+        return setError(`${f.label} must be a number.`);
+      } else row[f.key] = Number(raw);
+    }
+    const opts = String(d.flexible_nights_options)
+      .split(/[,\s]+/)
+      .filter(Boolean)
+      .map(Number);
+    if (opts.some((n) => Number.isNaN(n) || n < 0)) return setError("Flexible trip lengths must be numbers, e.g. 3, 5, 7.");
+    row.flexible_nights_options = opts;
+    setBusy(true);
+    try {
+      must(await supabase().from("preferences").update(row).eq("id", 1));
+      setSaved(true);
+      onSaved();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const togglePush = async () => {
+    setPushMsg(null);
+    try {
+      if (pushOn) {
+        await disablePush();
+        setPushOn(false);
+      } else {
+        await enablePush();
+        setPushOn(true);
+        setPushMsg("Notifications are on for this phone.");
+      }
+    } catch (e) {
+      setPushMsg((e as Error).message);
+    }
+  };
+
+  const num = (section: string) =>
+    NUMERIC.filter((f) => f.section === section).map((f) => (
+      <Field key={f.key} label={f.label} hint={f.hint}>
+        <input
+          className="input"
+          inputMode="decimal"
+          placeholder={f.nullable ? "flexible" : ""}
+          value={String(d[f.key] ?? "")}
+          onChange={(e) => set(f.key, e.target.value)}
+        />
+      </Field>
+    ));
+
+  return (
+    <div className="space-y-3">
+      <Section title="Notifications" note="Get an alert when a watched route hits a Buy price.">
+        {pushSupported() ? (
+          <button className={pushOn ? "btn-ghost w-full" : "btn-primary w-full"} onClick={togglePush} disabled={pushOn === null}>
+            {pushOn ? "Turn off notifications on this phone" : "Turn on notifications"}
+          </button>
+        ) : (
+          <p className="hint">Install the app to your home screen first, then open it from there to turn notifications on.</p>
+        )}
+        {pushMsg && <p className="text-sm">{pushMsg}</p>}
+        <label className="flex items-center gap-3 text-sm">
+          <input type="checkbox" checked={!!d.alerts_enabled} onChange={(e) => set("alerts_enabled", e.target.checked)} />
+          Create Buy alerts
+        </label>
+        <div className="grid grid-cols-2 gap-3">{num("alerts")}</div>
+      </Section>
+
+      <Section title="Departing from" note="Used for any route that doesn't pick its own airports.">
+        <OriginChips airports={departures} value={d.default_origins as string[]} onChange={(v) => set("default_origins", v)} />
+        <label className="flex items-center gap-3 text-sm">
+          <input
+            type="checkbox"
+            checked={countries.includes("SG")}
+            onChange={(e) =>
+              set("departure_countries", e.target.checked ? [...countries, "SG"] : countries.filter((c) => c !== "SG"))
+            }
+          />
+          Also allow departing from Singapore
+        </label>
+      </Section>
+
+      <Section title="Travellers" note="Prices are searched for this exact group, not multiplied from one fare.">
+        <div className="grid grid-cols-2 gap-3">{num("trav")}</div>
+      </Section>
+
+      <Section title="Trip">
+        <div className="grid grid-cols-2 gap-3">{num("trip")}</div>
+        <Field label="Trip lengths to try when flexible (nights)">
+          <input className="input" value={String(d.flexible_nights_options)} onChange={(e) => set("flexible_nights_options", e.target.value)} />
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Cabin">
+            <select className="input" value={String(d.cabin)} onChange={(e) => set("cabin", e.target.value)}>
+              <option value="economy">Economy</option>
+              <option value="premium_economy">Premium economy</option>
+              <option value="business">Business</option>
+              <option value="first">First</option>
+            </select>
+          </Field>
+          <Field label="Stops">
+            <select className="input" value={String(d.max_stops)} onChange={(e) => set("max_stops", e.target.value)}>
+              <option value="any">Any</option>
+              <option value="non_stop">Direct only</option>
+              <option value="one_stop">Up to 1</option>
+              <option value="two_stops">Up to 2</option>
+            </select>
+          </Field>
+          <Field label="Bags">
+            <select className="input" value={String(d.baggage)} onChange={(e) => set("baggage", e.target.value)}>
+              <option value="carry_on">Carry-on only</option>
+              <option value="checked">Checked bags</option>
+            </select>
+          </Field>
+          <Field label="Check prices">
+            <select className="input" value={String(d.check_interval_hours)} onChange={(e) => set("check_interval_hours", e.target.value)}>
+              <option value="6">Every 6 hours</option>
+              <option value="12">Every 12 hours</option>
+              <option value="24">Daily</option>
+            </select>
+          </Field>
+        </div>
+      </Section>
+
+      <Section title="Deal rules" note="Fixed arithmetic on real prices. Every verdict lists the rules it used.">
+        <div className="grid grid-cols-2 gap-3">{num("engine")}</div>
+      </Section>
+
+      <Section title="Collector">
+        <div className="grid grid-cols-2 gap-3">{num("load")}</div>
+      </Section>
+
+      <ErrorBox error={error} />
+      <div className="sticky bottom-20 z-10">
+        <button className="btn-primary w-full shadow-lg" onClick={save} disabled={busy}>
+          {busy ? "Saving…" : saved ? "Saved" : "Save settings"}
+        </button>
+      </div>
+      <button className="btn-ghost w-full" onClick={onSignOut}>
+        Sign out
+      </button>
+    </div>
+  );
+}

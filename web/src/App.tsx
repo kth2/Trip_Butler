@@ -1,0 +1,219 @@
+import type { Session } from "@supabase/supabase-js";
+import { useCallback, useEffect, useState } from "react";
+import { Alerts } from "./components/Alerts";
+import { Connect, NotOwner, SignIn } from "./components/Auth";
+import { Radar } from "./components/Radar";
+import { Settings } from "./components/Settings";
+import { ErrorBox, Spinner } from "./components/ui";
+import { WatchDetail } from "./components/WatchDetail";
+import { WatchForm } from "./components/WatchForm";
+import { connection, must, supabase } from "./lib/supabase";
+import type { Alert, BestCurrent, CollectorRun, DailyPrice, Preferences, Watch } from "./lib/types";
+
+function useHash(): [string, (h: string) => void] {
+  const [hash, setHash] = useState(() => window.location.hash.replace(/^#/, "") || "/");
+  useEffect(() => {
+    const on = () => setHash(window.location.hash.replace(/^#/, "") || "/");
+    window.addEventListener("hashchange", on);
+    return () => window.removeEventListener("hashchange", on);
+  }, []);
+  return [hash, (h: string) => (window.location.hash = h)];
+}
+
+interface Data {
+  prefs: Preferences | null;
+  watches: Watch[];
+  best: BestCurrent[];
+  daily: DailyPrice[];
+  alerts: Alert[];
+  lastRun: CollectorRun | null;
+}
+
+const EMPTY: Data = { prefs: null, watches: [], best: [], daily: [], alerts: [], lastRun: null };
+
+async function loadAll(): Promise<Data> {
+  const db = supabase();
+  const since = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
+  const [prefs, watches, best, daily, alerts, runs] = await Promise.all([
+    db.from("preferences").select("*").eq("id", 1).maybeSingle(),
+    db.from("watches").select("*").order("created_at"),
+    db.from("watch_best_current").select("*"),
+    db.from("watch_price_daily").select("*").gte("day_myt", since).order("day_myt"),
+    db.from("alerts").select("*").order("created_at", { ascending: false }).limit(50),
+    db.from("collector_runs").select("*").order("started_at", { ascending: false }).limit(1),
+  ]);
+  return {
+    prefs: must(prefs) as Preferences | null,
+    watches: must(watches) as Watch[],
+    best: must(best) as BestCurrent[],
+    daily: must(daily) as DailyPrice[],
+    alerts: must(alerts) as Alert[],
+    lastRun: ((must(runs) as CollectorRun[]) ?? [])[0] ?? null,
+  };
+}
+
+export default function App() {
+  const [connected, setConnected] = useState(() => connection() !== null);
+  const [session, setSession] = useState<Session | null | undefined>(undefined);
+  const [owner, setOwner] = useState<boolean | null>(null);
+  const [data, setData] = useState<Data>(EMPTY);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [hash, go] = useHash();
+
+  useEffect(() => {
+    if (!connected) return;
+    const db = supabase();
+    db.auth.getSession().then(({ data }) => setSession(data.session));
+    const { data: sub } = db.auth.onAuthStateChange((_e, s) => setSession(s));
+    return () => sub.subscription.unsubscribe();
+  }, [connected]);
+
+  useEffect(() => {
+    if (!session) return setOwner(null);
+    supabase()
+      .rpc("claim_ownership")
+      .then(({ data, error }) => {
+        if (error) setError(error.message);
+        setOwner(!!data);
+      });
+  }, [session?.user.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const reload = useCallback(async () => {
+    setLoading(true);
+    try {
+      setData(await loadAll());
+      setError(null);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (owner) reload();
+  }, [owner, reload]);
+
+  useEffect(() => {
+    const onVisible = () => document.visibilityState === "visible" && owner && reload();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [owner, reload]);
+
+  const signOut = async () => {
+    await supabase().auth.signOut();
+    setData(EMPTY);
+    go("/");
+  };
+
+  if (!connected) return <Connect onDone={() => setConnected(true)} />;
+  if (session === undefined) return <Spinner />;
+  if (!session) return <SignIn />;
+  if (owner === null) return <Spinner label="Checking your account" />;
+  if (!owner) return <NotOwner onSignOut={signOut} />;
+
+  const parts = hash.split("/").filter(Boolean);
+  const tab = parts[0] ?? "radar";
+  const watch = parts[0] === "watch" ? data.watches.find((w) => w.id === parts[1]) : undefined;
+  const unread = data.alerts.filter((a) => !a.dismissed_at).length;
+
+  let title = "Flight radar";
+  let screen: React.ReactNode;
+  if (parts[0] === "new") {
+    title = "New route";
+    screen = <WatchForm prefs={data.prefs} onCancel={() => go("/")} onSaved={async (id) => { await reload(); go(`/watch/${id}`); }} />;
+  } else if (watch && parts[2] === "edit") {
+    title = "Edit route";
+    screen = (
+      <WatchForm
+        watch={watch}
+        prefs={data.prefs}
+        onCancel={() => go(`/watch/${watch.id}`)}
+        onSaved={async () => { await reload(); go(`/watch/${watch.id}`); }}
+      />
+    );
+  } else if (watch) {
+    title = "Route";
+    screen = (
+      <WatchDetail
+        key={watch.id}
+        watch={watch}
+        best={data.best.find((b) => b.watch_id === watch.id)}
+        prefs={data.prefs}
+        onEdit={() => go(`/watch/${watch.id}/edit`)}
+        onChanged={reload}
+        onDeleted={async () => { await reload(); go("/"); }}
+      />
+    );
+  } else if (tab === "alerts") {
+    title = "Alerts";
+    screen = <Alerts alerts={data.alerts} onChanged={reload} />;
+  } else if (tab === "settings") {
+    title = "Settings";
+    screen = data.prefs ? <Settings prefs={data.prefs} onSaved={reload} onSignOut={signOut} /> : <Spinner />;
+  } else {
+    screen = (
+      <Radar
+        watches={data.watches}
+        best={data.best}
+        daily={data.daily}
+        prefs={data.prefs}
+        lastRun={data.lastRun}
+        onOpen={(id) => go(`/watch/${id}`)}
+        onAdd={() => go("/new")}
+      />
+    );
+  }
+
+  const NavItem = ({ to, label, icon, badge }: { to: string; label: string; icon: string; badge?: number }) => {
+    const active = to === "/" ? !["alerts", "settings"].includes(tab) : tab === to.slice(1);
+    return (
+      <a
+        href={`#${to}`}
+        className={`relative flex flex-1 flex-col items-center gap-0.5 py-2 text-xs font-medium ${
+          active ? "text-brand-700 dark:text-brand-500" : "text-slate-500"
+        }`}
+      >
+        <span className="text-xl leading-none" aria-hidden>
+          {icon}
+        </span>
+        {label}
+        {!!badge && (
+          <span className="absolute right-[30%] top-1 rounded-full bg-red-600 px-1.5 text-[10px] text-white">{badge}</span>
+        )}
+      </a>
+    );
+  };
+
+  const isRoot = !parts[0] || ["alerts", "settings", "radar"].includes(parts[0]);
+  return (
+    <div className="mx-auto min-h-screen max-w-xl pb-24">
+      <header className="sticky top-0 z-20 flex items-center gap-2 bg-slate-50/90 px-4 pb-2 pt-[max(env(safe-area-inset-top),0.75rem)] backdrop-blur dark:bg-[#0b1220]/90">
+        {!isRoot && (
+          <button className="-ml-2 rounded-lg px-2 py-1 text-2xl leading-none" aria-label="Back" onClick={() => history.back()}>
+            ‹
+          </button>
+        )}
+        <h1 className="flex-1 text-xl font-bold">{title}</h1>
+        {loading && <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-brand-600" />}
+        {tab !== "settings" && parts[0] !== "new" && !parts[2] && (
+          <button className="btn-primary px-3 py-1.5 text-sm" onClick={() => go("/new")}>
+            + Route
+          </button>
+        )}
+      </header>
+      <main className="space-y-3 px-4">
+        <ErrorBox error={error} />
+        {screen}
+      </main>
+      <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur dark:border-slate-800 dark:bg-slate-950/95">
+        <div className="mx-auto flex max-w-xl">
+          <NavItem to="/" label="Radar" icon="◎" />
+          <NavItem to="/alerts" label="Alerts" icon="🔔" badge={unread} />
+          <NavItem to="/settings" label="Settings" icon="⚙︎" />
+        </div>
+      </nav>
+    </div>
+  );
+}

@@ -1,0 +1,187 @@
+import { useEffect, useState } from "react";
+import { day, duration, money, nightsBetween, stopsLabel, tripDates } from "../lib/format";
+import { must, supabase } from "../lib/supabase";
+import type { BestCurrent, DailyPrice, Observation, Preferences, Watch } from "../lib/types";
+import { PriceChart } from "./PriceChart";
+import { routeLabel } from "./Radar";
+import { ErrorBox, Section, Spinner, VerdictBadge } from "./ui";
+
+export function WatchDetail({
+  watch,
+  best,
+  prefs,
+  onEdit,
+  onChanged,
+  onDeleted,
+}: {
+  watch: Watch;
+  best: BestCurrent | undefined;
+  prefs: Preferences | null;
+  onEdit: () => void;
+  onChanged: () => void;
+  onDeleted: () => void;
+}) {
+  const [daily, setDaily] = useState<DailyPrice[] | null>(null);
+  const [fares, setFares] = useState<Observation[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        const d = must(
+          await supabase().from("watch_price_daily").select("*").eq("watch_id", watch.id).order("day_myt"),
+        ) as DailyPrice[];
+        const recent = must(
+          await supabase()
+            .from("flight_observations")
+            .select("id,run_id,source,origin,destination,depart_date,return_date,price,currency,airlines,stops,duration_minutes,depart_time,observed_at,verify_url,rank_in_search")
+            .eq("watch_id", watch.id)
+            .order("observed_at", { ascending: false })
+            .limit(60),
+        ) as Observation[];
+        const run = recent[0]?.run_id;
+        const latest = recent.filter((o) => o.run_id === run).sort((a, b) => a.price - b.price);
+        if (live) {
+          setDaily(d);
+          setFares(latest);
+        }
+      } catch (e) {
+        if (live) setError((e as Error).message);
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [watch.id]);
+
+  const update = async (fields: Partial<Watch>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      must(await supabase().from("watches").update(fields).eq("id", watch.id));
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!confirm("Remove this route? Prices already collected are kept.")) return;
+    setBusy(true);
+    try {
+      must(await supabase().from("watches").delete().eq("id", watch.id));
+      onDeleted();
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
+
+  const budget = watch.budget_myr ?? prefs?.budget_myr ?? null;
+
+  return (
+    <div className="space-y-3">
+      <div className="card">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-bold">{routeLabel(watch, prefs)}</h1>
+            <p className="hint">
+              {watch.name ? `${watch.name} · ` : ""}
+              {watch.trip_type === "one_way" ? "One way" : "Return"} ·{" "}
+              {watch.depart_from ? `${day(watch.depart_from)} to ${day(watch.depart_to)}` : "rolling window"}
+            </p>
+          </div>
+          {best && <VerdictBadge verdict={best.verdict} confidence={best.confidence} />}
+        </div>
+        {best && (
+          <div className="mt-4">
+            <div className="text-3xl font-bold">{money(best.price, best.currency)}</div>
+            <div className="hint">
+              {tripDates(best.depart_date, best.return_date)}
+              {best.return_date && ` · ${nightsBetween(best.depart_date, best.return_date)} nights`} ·{" "}
+              {(best.airlines ?? []).join(", ")} · {stopsLabel(best.stops)} · {duration(best.duration_minutes)}
+            </div>
+            {best.reasons && best.reasons.length > 0 && (
+              <ul className="mt-3 space-y-1 rounded-xl bg-slate-50 p-3 text-sm dark:bg-slate-950">
+                {best.reasons.map((r, i) => (
+                  <li key={i}>• {r}</li>
+                ))}
+              </ul>
+            )}
+            {best.verify_url && (
+              <a className="btn-primary mt-3 w-full" href={best.verify_url} target="_blank" rel="noreferrer">
+                Check this price on Google Flights
+              </a>
+            )}
+          </div>
+        )}
+        {watch.last_status === "config_error" && watch.last_error && (
+          <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+            {watch.last_error}
+          </p>
+        )}
+      </div>
+
+      <Section title="Cheapest price per day" note="Lowest fare found on each day the radar checked.">
+        {daily === null ? <Spinner /> : <PriceChart daily={daily} budget={budget} />}
+      </Section>
+
+      {fares.length > 0 && (
+        <Section title="Fares from the last check" note="Prices are for your whole group, as quoted.">
+          <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+            {fares.slice(0, 15).map((f) => (
+              <li key={f.id} className="flex items-center justify-between gap-3 py-2">
+                <div className="min-w-0 text-sm">
+                  <div className="font-medium">{tripDates(f.depart_date, f.return_date)}</div>
+                  <div className="hint truncate">
+                    {f.origin} · {(f.airlines ?? []).join(", ")} · {stopsLabel(f.stops)} · {duration(f.duration_minutes)}
+                  </div>
+                </div>
+                <a
+                  className="shrink-0 font-semibold text-brand-700 dark:text-brand-500"
+                  href={f.verify_url ?? "#"}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {money(f.price, f.currency)}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+
+      <ErrorBox error={error} />
+      <div className="grid grid-cols-3 gap-2">
+        <button className="btn-ghost" onClick={onEdit} disabled={busy}>
+          Edit
+        </button>
+        <button
+          className="btn-ghost"
+          disabled={busy}
+          onClick={() =>
+            update(watch.active ? { active: false } : { active: true, next_check_at: new Date().toISOString() })
+          }
+        >
+          {watch.active ? "Pause" : "Resume"}
+        </button>
+        <button className="btn-danger" onClick={remove} disabled={busy}>
+          Remove
+        </button>
+      </div>
+      {watch.active && (
+        <button
+          className="btn-ghost w-full"
+          disabled={busy}
+          onClick={() => update({ next_check_at: new Date().toISOString() })}
+        >
+          Check on the next run
+        </button>
+      )}
+    </div>
+  );
+}

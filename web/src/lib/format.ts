@@ -1,0 +1,58 @@
+export function money(value: number | null | undefined, currency = "MYR"): string {
+  if (value === null || value === undefined || Number.isNaN(Number(value))) return "–";
+  const n = Math.round(Number(value));
+  const s = n.toLocaleString("en-MY");
+  return currency === "MYR" ? `RM${s}` : `${currency} ${s}`;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "2027-03-10" -> "10 Mar 2027" (no timezone shifts: it is a calendar date). */
+export function day(iso: string | null | undefined, withYear = true): string {
+  if (!iso) return "–";
+  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
+  return `${d} ${MONTHS[m - 1]}${withYear ? ` ${y}` : ""}`;
+}
+
+export function tripDates(depart: string, ret: string | null): string {
+  if (!ret) return day(depart);
+  const sameYear = depart.slice(0, 4) === ret.slice(0, 4);
+  return `${day(depart, !sameYear)} – ${day(ret)}`;
+}
+
+export function nightsBetween(depart: string, ret: string | null): number | null {
+  if (!ret) return null;
+  const a = Date.UTC(+depart.slice(0, 4), +depart.slice(5, 7) - 1, +depart.slice(8, 10));
+  const b = Date.UTC(+ret.slice(0, 4), +ret.slice(5, 7) - 1, +ret.slice(8, 10));
+  return Math.round((b - a) / 86400000);
+}
+
+export function duration(minutes: number | null | undefined): string {
+  if (!minutes) return "–";
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m ? `${h}h ${m}m` : `${h}h`;
+}
+
+export function ago(iso: string | null | undefined, now: Date = new Date()): string {
+  if (!iso) return "never";
+  const mins = Math.round((now.getTime() - new Date(iso).getTime()) / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins} min ago`;
+  const h = Math.round(mins / 60);
+  if (h < 48) return `${h} h ago`;
+  return `${Math.round(h / 24)} days ago`;
+}
+
+export function until(iso: string | null | undefined, now: Date = new Date()): string {
+  if (!iso) return "–";
+  const mins = Math.round((new Date(iso).getTime() - now.getTime()) / 60000);
+  if (mins <= 0) return "due now";
+  if (mins < 60) return `in ${mins} min`;
+  return `in ${Math.round(mins / 60)} h`;
+}
+
+export function stopsLabel(stops: number | null | undefined): string {
+  if (stops === null || stops === undefined) return "";
+  return stops === 0 ? "Direct" : `${stops} stop${stops > 1 ? "s" : ""}`;
+}

@@ -32,6 +32,28 @@ def _pg_bin() -> Path | None:
 
 
 PG_BIN = _pg_bin()
+
+# The parts of a Supabase database the migrations rely on.
+SUPABASE_STUB = """
+create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
+create schema auth;
+create table auth.users (id uuid primary key);
+create function auth.uid() returns uuid language sql stable as
+  $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
+grant usage on schema auth to anon, authenticated, service_role;
+grant execute on function auth.uid() to anon, authenticated, service_role;
+grant usage on schema public to anon, authenticated, service_role;
+alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+"""
+
+OWNER = "11111111-1111-1111-1111-111111111111"
+STRANGER = "22222222-2222-2222-2222-222222222222"
+
+
+def as_user(uid: str, sql: str) -> str:
+    return (f"begin; set local role authenticated; "
+            f"select set_config('request.jwt.claim.sub', '{uid}', true); {sql}; commit;")
 pytestmark = pytest.mark.skipif(PG_BIN is None, reason="Postgres not installed")
 
 
@@ -57,6 +79,7 @@ def psql():
                    "-qAt", "-c", sql).stdout.strip()
 
     try:
+        q(SUPABASE_STUB)
         for f in sorted(MIGRATIONS.glob("*.sql")):
             q(f.read_text())
         yield q
@@ -122,3 +145,40 @@ def test_collector_rows_insert_cleanly(psql):
     assert psql("select count(*) from flight_scores") == "0"
     psql("update collector_runs set status='ok', searches_attempted=1, observations_written=1")
     assert psql("select runs || '/' || ok_runs from collector_daily_health") == "1/1"
+
+
+def test_first_account_owns_the_app_and_others_see_nothing(psql):
+    psql(f"insert into auth.users values ('{OWNER}'), ('{STRANGER}')")
+    assert psql(as_user(OWNER, "select claim_ownership()")).splitlines()[-1] == "t"
+    assert psql(as_user(STRANGER, "select claim_ownership()")).splitlines()[-1] == "f"
+    # Owner reads and edits settings and watches; the stranger gets nothing.
+    assert psql(as_user(OWNER, "select count(*) from preferences")).splitlines()[-1] == "1"
+    assert psql(as_user(STRANGER, "select count(*) from preferences")).splitlines()[-1] == "0"
+    assert psql(as_user(STRANGER, "select count(*) from flight_observations")).splitlines()[-1] == "0"
+    psql(as_user(OWNER, "update preferences set adults = 2"))
+    psql(as_user(STRANGER, "update preferences set adults = 5"))
+    assert psql("select adults from preferences") == "2"
+    psql(as_user(OWNER, "insert into watches (destination) values ('NRT')"))
+    with pytest.raises(subprocess.CalledProcessError):
+        psql(as_user(STRANGER, "insert into watches (destination) values ('HND')"))
+    # The app may read the public push key but never the private one.
+    psql("insert into app_config (key, value, secret) values ('vapid_public_key','pub',false), ('vapid_private_key','priv',true)")
+    assert psql(as_user(OWNER, "select string_agg(key, ',') from app_config")).splitlines()[-1] == "vapid_public_key"
+    # Raw prices are read-only for the app: a delete matches no rows and an insert is refused.
+    before = psql("select count(*) from flight_observations")
+    psql(as_user(OWNER, "delete from flight_observations"))
+    assert psql("select count(*) from flight_observations") == before != "0"
+    with pytest.raises(subprocess.CalledProcessError):
+        psql(as_user(OWNER, "insert into flight_scores (observation_id, engine_version, comparable_count, verdict, confidence) "
+                            "select id, 'x', 0, 'buy', 'low' from flight_observations limit 1"))
+
+
+def test_app_views_work(psql):
+    best = psql("select origin || destination || ' ' || price from watch_best_current")
+    assert best.startswith("KULBKK 512.3")
+    assert psql("select count(*) from watch_price_daily") == "1"
+
+
+def test_migrations_can_run_twice(psql):
+    for f in sorted(MIGRATIONS.glob("*.sql")):
+        psql(f.read_text())

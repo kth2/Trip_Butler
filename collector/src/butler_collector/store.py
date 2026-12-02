@@ -46,6 +46,16 @@ class Store(Protocol):
     def daily_health(self, days: int) -> list[dict[str, Any]]: ...
 
 
+def normalize_url(url: str) -> str:
+    """Accept the project URL however it was copied: with or without a trailing
+    slash or the /rest/v1 (or /auth/v1) suffix."""
+    u = url.strip().rstrip("/")
+    for suffix in ("/rest/v1", "/auth/v1"):
+        if u.endswith(suffix):
+            u = u[: -len(suffix)]
+    return u.rstrip("/")
+
+
 def _in(values: Iterable[str]) -> str:
     return "in.(" + ",".join(f'"{v}"' for v in values) + ")"
 
@@ -55,7 +65,7 @@ class SupabaseStore:
         if not url or not service_key:
             raise StoreError("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set.")
         self._client = client or httpx.Client(timeout=30)
-        self._base = url.rstrip("/") + "/rest/v1"
+        self._base = normalize_url(url) + "/rest/v1"
         self._headers = {"apikey": service_key, "Content-Type": "application/json"}
         if not service_key.startswith("sb_"):
             # Legacy JWT keys also go in Authorization; new sb_secret_ keys only in apikey.

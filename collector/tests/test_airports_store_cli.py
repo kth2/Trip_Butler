@@ -5,7 +5,7 @@ import pytest
 
 from butler_collector.airports import parse_airports
 from butler_collector.cli import PREFERENCE_FIELDS, build_parser, parse_assignments, watch_fields_from_args
-from butler_collector.store import StoreError, SupabaseStore
+from butler_collector.store import StoreError, SupabaseStore, normalize_url
 
 CSV = """id,ident,type,name,latitude_deg,longitude_deg,elevation_ft,continent,iso_country,iso_region,municipality,scheduled_service,icao_code,iata_code,gps_code,local_code,home_link,wikipedia_link,keywords
 1,WMKK,large_airport,Kuala Lumpur International Airport,2.745,101.709,69,AS,MY,MY-10,Sepang,yes,WMKK,KUL,WMKK,,,,
@@ -121,3 +121,10 @@ def test_watch_add_only_sets_what_was_given():
     assert (f["depart_from"], f["depart_to"]) == ("2027-04-01", "2027-04-20")
     assert (f["trip_nights_min"], f["trip_nights_max"]) == (4, 7)
     assert f["adults"] == 2 and f["check_interval_hours"] == 6
+
+
+@pytest.mark.parametrize("raw", [
+    "https://x.supabase.co", "https://x.supabase.co/", " https://x.supabase.co/rest/v1/ ", "https://x.supabase.co/auth/v1",
+])
+def test_project_url_is_normalized(raw):
+    assert normalize_url(raw) == "https://x.supabase.co"

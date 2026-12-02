@@ -11,15 +11,20 @@ function stored(key: string): string | null {
   }
 }
 
+/** Accept the project URL however it was copied (trailing slash, /rest/v1 suffix). */
+export function normalizeUrl(url: string): string {
+  return url.trim().replace(/\/+$/, "").replace(/\/(rest|auth)\/v1$/, "").replace(/\/+$/, "");
+}
+
 /** Connection details: baked in at build time, or typed once on this phone. */
 export function connection(): { url: string; anonKey: string } | null {
   const url = import.meta.env.VITE_SUPABASE_URL || stored(URL_KEY);
   const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || stored(ANON_KEY);
-  return url && anonKey ? { url, anonKey } : null;
+  return url && anonKey ? { url: normalizeUrl(url), anonKey: anonKey.trim() } : null;
 }
 
 export function saveConnection(url: string, anonKey: string): void {
-  localStorage.setItem(URL_KEY, url.trim().replace(/\/+$/, ""));
+  localStorage.setItem(URL_KEY, normalizeUrl(url));
   localStorage.setItem(ANON_KEY, anonKey.trim());
 }
 

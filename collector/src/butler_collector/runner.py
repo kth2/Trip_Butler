@@ -18,7 +18,8 @@ from butler_collector.models import RunStats
 from butler_collector.planner import plan_searches
 from butler_collector.settings import WatchConfigError, resolve_watch
 from butler_collector.sources.base import FlightSource, SourceError
-from butler_collector.store import Store
+from butler_collector.sources.fli_source import strip_private
+from butler_collector.store import Store, StoreError
 
 log = logging.getLogger(__name__)
 
@@ -114,13 +115,21 @@ def run_once(
                 rows.extend(found)
 
             stats.searches_failed += failed
+            add_sellers(source, rows, lambda: sleep(delay + random.uniform(0, delay / 2)) if delay > 0 else None)
+            rows = strip_private(rows)
             if dry_run:
                 stats.observations_written += len(rows)
                 for r in rows[:10]:
                     log.info("  %s %s-%s %s %s", r["depart_date"], r["origin"], r["destination"], r["price"], r["currency"])
                 continue
 
-            inserted = store.insert_observations(rows)
+            try:
+                inserted = store.insert_observations(rows)
+            except StoreError as e:
+                if "23503" in str(e) and "watch_id" in str(e):
+                    log.info("Watch %s was deleted during this run; its fares are not kept.", wid)
+                    continue
+                raise
             written = len(inserted)
             stats.observations_written += written
             if score and inserted:
@@ -163,6 +172,24 @@ def run_once(
     if run_id:
         store.finish_run(run_id, _run_fields(stats, stats.status))
     return stats
+
+
+def add_sellers(source: Any, rows: list[dict[str, Any]], pause: Callable[[], Any] | None = None) -> None:
+    """Look up who sells the cheapest fare (one extra request). Never fails the check."""
+    lookup = getattr(source, "sellers", None)
+    priced = [r for r in rows if r.get("_ref") is not None and r.get("price") is not None]
+    if lookup is None or not priced:
+        return
+    best = min(priced, key=lambda r: float(r["price"]))
+    if pause:
+        pause()
+    try:
+        fields = lookup(best)
+    except Exception as e:
+        log.info("Sellers lookup failed: %s", e)
+        return
+    if fields:
+        best.update(fields)
 
 
 def _run_fields(stats: RunStats, status: str) -> dict[str, Any]:

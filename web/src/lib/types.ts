@@ -66,9 +66,33 @@ export interface Watch {
   last_status: string | null;
   last_error: string | null;
   created_at: string;
+  booked_at?: string | null;
+  booked_price?: number | null;
+  booked_note?: string | null;
 }
 
-export interface BestCurrent {
+export interface Seller {
+  name: string;
+  price: number;
+  currency: string | null;
+  is_airline: boolean;
+  fare: string | null;
+  url: string | null;
+}
+
+/** Who flies it and where to buy it (null on fares collected before this existed). */
+export interface BookingInfo {
+  airline_names?: string[] | null;
+  flight_numbers?: string[] | null;
+  booking_url?: string | null;
+  seller_name?: string | null;
+  seller_is_airline?: boolean | null;
+  seller_price?: number | null;
+  seller_url?: string | null;
+  sellers?: Seller[] | null;
+}
+
+export interface BestCurrent extends BookingInfo {
   watch_id: string;
   observation_id: number;
   origin: string;
@@ -99,7 +123,7 @@ export interface DailyPrice {
   fares: number;
 }
 
-export interface Observation {
+export interface Observation extends BookingInfo {
   id: number;
   run_id: string | null;
   source: string;

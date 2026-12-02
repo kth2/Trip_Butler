@@ -56,3 +56,9 @@ export function stopsLabel(stops: number | null | undefined): string {
   if (stops === null || stops === undefined) return "";
   return stops === 0 ? "Direct" : `${stops} stop${stops > 1 ? "s" : ""}`;
 }
+
+/** Airline names when known ("AirAsia, Malaysia Airlines"), else the codes. */
+export function airlinesLabel(f: { airline_names?: string[] | null; airlines?: string[] | null }): string {
+  const names = f.airline_names?.length ? f.airline_names : f.airlines ?? [];
+  return names.join(", ");
+}

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { rankDestinations, watchFromResult } from "../lib/explore";
 import { day, money, stopsLabel, tripDates } from "../lib/format";
 import { must, supabase } from "../lib/supabase";
-import type { ExploreRequest, ExploreResult, Preferences, Region } from "../lib/types";
+import type { BookingInfo, ExploreRequest, ExploreResult, Preferences, Region } from "../lib/types";
 import { OriginChips, useDepartureAirports } from "./AirportPicker";
 import { Empty, ErrorBox, Field, Section, Segmented, Spinner } from "./ui";
 
@@ -40,6 +40,7 @@ export function Explore({ prefs, onWatched }: { prefs: Preferences | null; onWat
   const [requests, setRequests] = useState<ExploreRequest[] | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [results, setResults] = useState<ExploreResult[]>([]);
+  const [booking, setBooking] = useState<Record<number, BookingInfo>>({});
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -85,8 +86,19 @@ export function Explore({ prefs, onWatched }: { prefs: Preferences | null; onWat
       .order("price")
       .then(({ data, error }) => {
         if (stop) return;
-        if (error) setError(error.message);
-        else setResults((data ?? []) as ExploreResult[]);
+        if (error) return setError(error.message);
+        const rows = (data ?? []) as ExploreResult[];
+        setResults(rows);
+        const ids = rows.map((r) => r.confirmed_observation_id).filter((x): x is number => x !== null);
+        if (!ids.length) return;
+        supabase()
+          .from("flight_observations")
+          .select("id,airline_names,booking_url,seller_name,seller_is_airline,seller_price,seller_url")
+          .in("id", ids)
+          .then(({ data: obs }) => {
+            if (stop || !obs) return;
+            setBooking(Object.fromEntries((obs as (BookingInfo & { id: number })[]).map((o) => [o.id, o])));
+          });
       });
     return () => {
       stop = true;
@@ -307,7 +319,9 @@ export function Explore({ prefs, onWatched }: { prefs: Preferences | null; onWat
                 {ranked.over ? `${ranked.over} destinations cost more. Try a higher budget or wider dates.` : "Try wider dates or another region."}
               </Empty>
             )}
-            {ranked.within.map((d) => (
+            {ranked.within.map((d) => {
+              const b = d.confirmed && d.best.confirmed_observation_id !== null ? booking[d.best.confirmed_observation_id] : undefined;
+              return (
               <article key={d.key} className="card flex gap-3 p-3">
                 {d.best.image_url ? (
                   <img src={d.best.image_url} alt="" loading="lazy" className="h-20 w-20 flex-none rounded-xl object-cover" />
@@ -324,8 +338,15 @@ export function Explore({ prefs, onWatched }: { prefs: Preferences | null; onWat
                     {d.best.origin} → {d.best.destination_airport ?? "?"} · {tripDates(d.best.depart_date, d.best.return_date)}
                   </p>
                   <p className="hint truncate">
-                    {[d.best.airline, d.best.stops !== null ? stopsLabel(d.best.stops) : null].filter(Boolean).join(" · ")}
+                    {[b?.airline_names?.join(", ") || d.best.airline, d.best.stops !== null ? stopsLabel(d.best.stops) : null].filter(Boolean).join(" · ")}
                   </p>
+                  {b?.seller_name && (
+                    <p className="hint truncate">
+                      Cheapest at {b.seller_name}
+                      {b.seller_is_airline ? " (airline)" : ""}
+                      {b.seller_price ? ` · ${money(b.seller_price, d.best.currency ?? "MYR")}` : ""}
+                    </p>
+                  )}
                   <div className="mt-1.5 flex flex-wrap items-center gap-2">
                     {d.confirmed ? (
                       <span className="chip bg-emerald-100 py-0.5 text-xs text-emerald-800 ring-emerald-200 dark:bg-emerald-950 dark:text-emerald-300 dark:ring-emerald-900">
@@ -338,8 +359,13 @@ export function Explore({ prefs, onWatched }: { prefs: Preferences | null; onWat
                     )}
                     {d.best.destination_airport && (
                       <>
-                        <a className="text-xs font-medium text-brand-700 underline dark:text-brand-500" href={verifyUrl(d.best)} target="_blank" rel="noreferrer">
-                          Check on Google
+                        {b?.seller_url && b.seller_name && (
+                          <a className="text-xs font-medium text-brand-700 underline dark:text-brand-500" href={b.seller_url} target="_blank" rel="noreferrer">
+                            Book with {b.seller_name}
+                          </a>
+                        )}
+                        <a className="text-xs font-medium text-brand-700 underline dark:text-brand-500" href={b?.booking_url ?? verifyUrl(d.best)} target="_blank" rel="noreferrer">
+                          {b?.booking_url ? "All sellers" : "Check on Google"}
                         </a>
                         <button className="text-xs font-medium text-brand-700 underline dark:text-brand-500" onClick={() => watch(d.best)}>
                           Watch this route
@@ -349,7 +375,8 @@ export function Explore({ prefs, onWatched }: { prefs: Preferences | null; onWat
                   </div>
                 </div>
               </article>
-            ))}
+              );
+            })}
             {!!ranked.within.length && !!ranked.over && <p className="hint text-center">{ranked.over} more destinations are over budget.</p>}
           </section>
         )

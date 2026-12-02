@@ -120,7 +120,8 @@ group by 1, 2;
 alter view watch_price_daily set (security_invoker = true);
 
 -- The latest score for each watch's cheapest fare from its most recent check.
-create or replace view watch_best_current as
+drop view if exists watch_best_current;
+create view watch_best_current as
 with last_obs as (
   select distinct on (o.watch_id)
     o.watch_id, o.run_id

@@ -18,7 +18,7 @@ import pytest
 from fli.models import Airline, Airport, FlightLeg, FlightResult
 
 from butler_collector.models import Passengers, SearchQuery
-from butler_collector.sources.fli_source import to_observations
+from butler_collector.sources.fli_source import sellers_fields, strip_private, to_observations
 
 MIGRATIONS = Path(__file__).resolve().parents[2] / "supabase" / "migrations"
 
@@ -132,7 +132,11 @@ def test_collector_rows_insert_cleanly(psql):
                                         arrival_airport=Airport.KUL, departure_datetime=datetime(2027, 3, 15, 9),
                                         arrival_datetime=datetime(2027, 3, 15, 12, 10), duration=130)],
                         price=None, duration=130, stops=0)
-    rows = to_observations(q, [(out, back)], "https://example")
+    rows = to_observations(q, [(out, back)], "https://example", lambda item: "https://www.google.com/travel/flights/booking?tfs=x")
+    from fli.models import BookingOption
+    rows[0].update(sellers_fields([BookingOption(vendor_name="AirAsia", is_airline_direct=True, price=512.3, currency="MYR", booking_url="https://airasia.example"),
+                                   BookingOption(vendor_name="Trip.com", price=530, currency="MYR", booking_url="https://trip.example")]))
+    rows = strip_private(rows)
     for r in rows:
         r.update(watch_id=wid, run_id=rid, observed_at="2026-12-02T04:00:00+00:00")
     payload = json.dumps(rows).replace("'", "''")
@@ -141,6 +145,8 @@ def test_collector_rows_insert_cleanly(psql):
          f"select {cols} from json_populate_recordset(null::flight_observations, '{payload}')")
     got = json.loads(psql("select row_to_json(o) from flight_observations o"))
     assert float(got["price"]) == 512.3 and got["airlines"] == ["AK"] and got["return_date"] == "2027-03-15"
+    assert got["airline_names"] == ["AirAsia"] and got["seller_name"] == "AirAsia" and got["seller_is_airline"] is True
+    assert got["booking_url"].startswith("https://www.google.com/travel/flights/booking?") and len(got["sellers"]) == 2
     # Scores live in their own table and start empty.
     assert psql("select count(*) from flight_scores") == "0"
     psql("update collector_runs set status='ok', searches_attempted=1, observations_written=1")

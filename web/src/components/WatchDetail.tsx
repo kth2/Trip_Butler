@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { day, duration, money, nightsBetween, stopsLabel, tripDates } from "../lib/format";
+import { airlinesLabel, day, duration, money, nightsBetween, stopsLabel, tripDates } from "../lib/format";
 import { must, supabase } from "../lib/supabase";
 import type { BestCurrent, DailyPrice, Observation, Preferences, Watch } from "../lib/types";
 import { PriceChart } from "./PriceChart";
@@ -36,7 +36,7 @@ export function WatchDetail({
         const recent = must(
           await supabase()
             .from("flight_observations")
-            .select("id,run_id,source,origin,destination,depart_date,return_date,price,currency,airlines,stops,duration_minutes,depart_time,observed_at,verify_url,rank_in_search")
+            .select("id,run_id,source,origin,destination,depart_date,return_date,price,currency,airlines,stops,duration_minutes,depart_time,observed_at,verify_url,rank_in_search,airline_names,flight_numbers,booking_url,seller_name,seller_is_airline,seller_price,seller_url,sellers")
             .eq("watch_id", watch.id)
             .eq("destination", watch.destination ?? "")
             .eq("trip_type", watch.trip_type)
@@ -83,6 +83,13 @@ export function WatchDetail({
     }
   };
 
+  const markBooked = async () => {
+    const paid = prompt("Booked! What did you pay in RM? (optional, leave empty to skip)", best ? String(Math.round(best.seller_price ?? best.price)) : "");
+    if (paid === null) return;
+    const n = Number(paid.replace(/[^\d.]/g, ""));
+    await update({ active: false, booked_at: new Date().toISOString(), booked_price: paid.trim() && n > 0 ? n : null });
+  };
+
   const budget = watch.budget_myr ?? prefs?.budget_myr ?? null;
 
   return (
@@ -105,7 +112,11 @@ export function WatchDetail({
             <div className="hint">
               {tripDates(best.depart_date, best.return_date)}
               {best.return_date && ` · ${nightsBetween(best.depart_date, best.return_date)} nights`} ·{" "}
-              {(best.airlines ?? []).join(", ")} · {stopsLabel(best.stops)} · {duration(best.duration_minutes)}
+              {stopsLabel(best.stops)} · {duration(best.duration_minutes)}
+            </div>
+            <div className="mt-1 font-medium">
+              {airlinesLabel(best)}
+              {best.flight_numbers?.length ? <span className="hint font-normal"> · {best.flight_numbers.join(", ")}</span> : null}
             </div>
             {best.reasons && best.reasons.length > 0 && (
               <ul className="mt-3 space-y-1 rounded-xl bg-slate-50 p-3 text-sm dark:bg-slate-950">
@@ -114,12 +125,14 @@ export function WatchDetail({
                 ))}
               </ul>
             )}
-            {best.verify_url && (
-              <a className="btn-primary mt-3 w-full" href={best.verify_url} target="_blank" rel="noreferrer">
-                Check this price on Google Flights
-              </a>
-            )}
+            <BuyLinks f={best} />
           </div>
+        )}
+        {watch.booked_at && (
+          <p className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">
+            Booked on {day(watch.booked_at.slice(0, 10))}
+            {watch.booked_price ? ` for ${money(watch.booked_price)}` : ""}. Checks are stopped.
+          </p>
         )}
         {watch.last_status === "config_error" && watch.last_error && (
           <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
@@ -133,19 +146,27 @@ export function WatchDetail({
       </Section>
 
       {fares.length > 0 && (
-        <Section title="Fares from the last check" note="Prices are for your whole group, as quoted.">
+        <Section title="Fares from the last check" note="Prices are for your whole group, as quoted. Tap a price to see every seller.">
           <ul className="divide-y divide-slate-100 dark:divide-slate-800">
             {fares.slice(0, 15).map((f) => (
               <li key={f.id} className="flex items-center justify-between gap-3 py-2">
                 <div className="min-w-0 text-sm">
                   <div className="font-medium">{tripDates(f.depart_date, f.return_date)}</div>
                   <div className="hint truncate">
-                    {f.origin} · {(f.airlines ?? []).join(", ")} · {stopsLabel(f.stops)} · {duration(f.duration_minutes)}
+                    {f.origin} · {airlinesLabel(f)} · {stopsLabel(f.stops)} · {duration(f.duration_minutes)}
                   </div>
+                  {f.seller_name && (
+                    <div className="hint truncate">
+                      Cheapest at {f.seller_name}
+                      {f.seller_is_airline ? " (airline)" : ""}
+                      {f.seller_price !== null && f.seller_price !== undefined ? ` · ${money(f.seller_price, f.currency)}` : ""}
+                    </div>
+                  )}
                 </div>
                 <a
                   className="shrink-0 font-semibold text-brand-700 dark:text-brand-500"
-                  href={f.verify_url ?? "#"}
+                  aria-label="See who sells this fare"
+                  href={f.booking_url ?? f.verify_url ?? "#"}
                   target="_blank"
                   rel="noreferrer"
                 >
@@ -175,6 +196,19 @@ export function WatchDetail({
           Remove
         </button>
       </div>
+      {watch.booked_at ? (
+        <button
+          className="btn-ghost w-full"
+          disabled={busy}
+          onClick={() => update({ booked_at: null, booked_price: null, active: true, next_check_at: new Date().toISOString() })}
+        >
+          Not booked after all: watch again
+        </button>
+      ) : (
+        <button className="btn-ghost w-full" disabled={busy} onClick={markBooked}>
+          Mark as booked
+        </button>
+      )}
       {watch.active && (
         <button
           className="btn-ghost w-full"
@@ -183,6 +217,43 @@ export function WatchDetail({
         >
           Check on the next run
         </button>
+      )}
+    </div>
+  );
+}
+
+function BuyLinks({ f }: { f: BestCurrent }) {
+  const others = (f.sellers ?? []).slice(1, 4);
+  return (
+    <div className="mt-3 space-y-2">
+      {f.seller_name && (
+        <div className="rounded-xl bg-slate-50 p-3 text-sm dark:bg-slate-950">
+          <div>
+            Cheapest seller: <span className="font-semibold">{f.seller_name}</span>
+            {f.seller_is_airline ? " (the airline)" : ""}
+            {f.seller_price !== null && f.seller_price !== undefined && ` · ${money(f.seller_price, f.currency)}`}
+          </div>
+          {others.length > 0 && (
+            <div className="hint mt-1">
+              Also: {others.map((o) => `${o.name} ${money(o.price, o.currency ?? f.currency)}`).join(" · ")}
+            </div>
+          )}
+        </div>
+      )}
+      {f.seller_name && f.seller_url && (
+        <a className="btn-primary w-full" href={f.seller_url} target="_blank" rel="noreferrer">
+          Book with {f.seller_name}
+        </a>
+      )}
+      {(f.booking_url || f.verify_url) && (
+        <a
+          className={f.seller_url ? "btn-ghost w-full" : "btn-primary w-full"}
+          href={f.booking_url ?? f.verify_url ?? "#"}
+          target="_blank"
+          rel="noreferrer"
+        >
+          {f.booking_url ? "Compare all sellers on Google Flights" : "Check this price on Google Flights"}
+        </a>
       )}
     </div>
   );

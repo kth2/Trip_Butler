@@ -38,6 +38,8 @@ export function WatchDetail({
             .from("flight_observations")
             .select("id,run_id,source,origin,destination,depart_date,return_date,price,currency,airlines,stops,duration_minutes,depart_time,observed_at,verify_url,rank_in_search")
             .eq("watch_id", watch.id)
+            .eq("destination", watch.destination ?? "")
+            .eq("trip_type", watch.trip_type)
             .order("observed_at", { ascending: false })
             .limit(60),
         ) as Observation[];
@@ -54,7 +56,7 @@ export function WatchDetail({
     return () => {
       live = false;
     };
-  }, [watch.id]);
+  }, [watch.id, watch.destination, watch.trip_type]);
 
   const update = async (fields: Partial<Watch>) => {
     setBusy(true);

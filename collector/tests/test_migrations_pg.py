@@ -182,3 +182,16 @@ def test_app_views_work(psql):
 def test_migrations_can_run_twice(psql):
     for f in sorted(MIGRATIONS.glob("*.sql")):
         psql(f.read_text())
+
+
+def test_edited_route_hides_old_destination_fares(psql):
+    wid = psql("insert into watches (destination, origins) values ('CTU', '{PEN}') returning id").splitlines()[0]
+    psql(f"insert into flight_observations (watch_id, source, origin, destination, trip_type, depart_date, adults, cabin, price, currency) "
+         f"values ('{wid}', 'fli', 'PEN', 'CTU', 'round_trip', '2027-01-10', 1, 'economy', 900, 'MYR')")
+    assert psql(f"select destination from watch_best_current where watch_id = '{wid}'") == "CTU"
+    psql(f"update watches set destination = 'TPE' where id = '{wid}'")
+    assert psql(f"select count(*) from watch_best_current where watch_id = '{wid}'") == "0"
+    assert psql(f"select count(*) from watch_price_daily where watch_id = '{wid}'") == "0"
+    psql(f"insert into flight_observations (watch_id, source, origin, destination, trip_type, depart_date, adults, cabin, price, currency) "
+         f"values ('{wid}', 'fli', 'PEN', 'TPE', 'round_trip', '2027-01-10', 1, 'economy', 700, 'MYR')")
+    assert psql(f"select destination || price from watch_best_current where watch_id = '{wid}'") == "TPE700.00"

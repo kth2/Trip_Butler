@@ -61,6 +61,7 @@ export interface Watch {
   budget_myr: number | null;
   check_interval_hours: number | null;
   next_check_at: string;
+  search_cursor?: number;
   last_checked_at: string | null;
   last_status: string | null;
   last_error: string | null;

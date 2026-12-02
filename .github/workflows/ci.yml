@@ -25,3 +25,45 @@ jobs:
       - run: pip install -e '.[dev]'
       # The runner image ships PostgreSQL binaries, so the migration tests run here too.
       - run: pytest -q -rs
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  migrate-script:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fake the Supabase bits the migrations rely on
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h localhost -U postgres -v ON_ERROR_STOP=1 -c "
+            create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
+            create schema auth; create table auth.users (id uuid primary key);
+            create function auth.uid() returns uuid language sql stable as \$\$ select null::uuid \$\$;"
+      - name: Run migrations twice (second run must be a no-op)
+        env:
+          SUPABASE_DB_URL: postgresql://postgres:postgres@localhost:5432/postgres
+        run: scripts/migrate.sh && scripts/migrate.sh

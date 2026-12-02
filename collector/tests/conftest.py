@@ -32,6 +32,15 @@ DB_DEFAULT_PREFERENCES: dict[str, Any] = {
     "results_per_search": 5,
     "request_delay_seconds": 3,
     "currency": "MYR",
+    "buy_percentile": 20,
+    "min_comparable_medium": 10,
+    "min_comparable_high": 30,
+    "history_days": 180,
+    "checked_bag_fee_myr": 80,
+    "stop_penalty_myr": 40,
+    "alert_cooldown_hours": 24,
+    "alert_min_drop_pct": 5,
+    "alerts_enabled": True,
 }
 
 AIRPORTS = [
@@ -49,6 +58,11 @@ class MemoryStore:
         self.watches: dict[str, dict[str, Any]] = {}
         self.runs: dict[str, dict[str, Any]] = {}
         self.observations: list[dict[str, Any]] = []
+        self.scores: dict[tuple, dict[str, Any]] = {}
+        self.alerts: list[dict[str, Any]] = []
+        self.subs: list[dict[str, Any]] = []
+        self.config: dict[str, tuple[str, bool]] = {}
+        self._next_id = 1
 
     def get_preferences(self):
         return copy.deepcopy(self.prefs)
@@ -109,8 +123,71 @@ class MemoryStore:
         self.runs[run_id].update(fields)
 
     def insert_observations(self, rows):
-        self.observations.extend(copy.deepcopy(rows))
-        return len(rows)
+        out = []
+        for r in copy.deepcopy(rows):
+            r.setdefault("cabin", "economy")
+            r.setdefault("adults", 1)
+            r["id"] = self._next_id
+            self._next_id += 1
+            out.append(r)
+        self.observations.extend(out)
+        return copy.deepcopy(out)
+
+    def comparable_observations(self, obs, start, end, since):
+        from butler_collector.engine import comparable_key
+
+        k = comparable_key(obs)
+        return [
+            copy.deepcopy(o) for o in self.observations
+            if o.get("rank_in_search") == 1 and comparable_key(o) == k
+        ]
+
+    def recent_observations(self, since, limit):
+        return copy.deepcopy(self.observations[:limit])
+
+    def upsert_scores(self, rows):
+        for r in rows:
+            key = (r["observation_id"], r["engine_version"])
+            r = dict(r)
+            r["id"] = self.scores.get(key, {}).get("id") or len(self.scores) + 1
+            self.scores[key] = r
+
+    def score_id(self, observation_id, engine_version):
+        s = self.scores.get((observation_id, engine_version))
+        return s["id"] if s else None
+
+    def last_alert(self, watch_id):
+        mine = [a for a in self.alerts if a["watch_id"] == watch_id]
+        return copy.deepcopy(mine[-1]) if mine else None
+
+    def create_alert(self, fields):
+        row = {"id": str(uuid.uuid4()), "created_at": fields.pop("created_at", None), **fields}
+        if row["created_at"] is None:
+            row["created_at"] = datetime.now().astimezone().isoformat()
+        self.alerts.append(row)
+        return copy.deepcopy(row)
+
+    def update_alert(self, alert_id, fields):
+        for a in self.alerts:
+            if a["id"] == alert_id:
+                a.update(fields)
+
+    def push_subscriptions(self):
+        return copy.deepcopy(self.subs)
+
+    def update_push_subscription(self, sub_id, fields):
+        for s in self.subs:
+            if s["id"] == sub_id:
+                s.update(fields)
+
+    def delete_push_subscription(self, sub_id):
+        self.subs = [s for s in self.subs if s["id"] != sub_id]
+
+    def get_config(self, keys):
+        return {k: v for k, (v, _) in self.config.items() if k in keys}
+
+    def set_config(self, key, value, secret):
+        self.config[key] = (value, secret)
 
     def daily_health(self, days):
         return []

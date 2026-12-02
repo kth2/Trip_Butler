@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 from butler_collector.runner import run_once
-from butler_collector.sources.base import SourceError
+from butler_collector.sources.base import SourceError, base_observation
 
 NOW = datetime(2026, 12, 2, 4, 0, tzinfo=timezone.utc)
 
@@ -17,10 +17,9 @@ class FakeSource:
         self.queries.append(q)
         if len(self.queries) in self.fail_on:
             raise SourceError("blocked")
-        return [
-            {"source": "fake", "origin": q.origin, "destination": q.destination, "price": 100.0 + len(self.queries),
-             "currency": q.currency, "depart_date": q.depart_date.isoformat()}
-        ]
+        row = base_observation("fake", q)
+        row.update(price=100.0 + len(self.queries), currency=q.currency, rank_in_search=1, stops=0)
+        return [row]
 
 
 def run(store, source, **kw):
@@ -45,6 +44,8 @@ def test_due_watch_is_searched_stored_and_rescheduled_by_its_interval(store):
     assert saved["next_check_at"] == (NOW + timedelta(hours=6)).isoformat()
     assert saved["search_cursor"] == 1
     assert saved["last_status"] == "ok"
+    assert stats.scored == 6 and len(store.scores) == 6  # scored, but no Buy yet: too little history
+    assert stats.alerts == 0
     run_row = store.runs[run_id]
     assert run_row["status"] == "ok" and run_row["observations_written"] == 6 and run_row["trigger"] == "schedule"
 
@@ -97,3 +98,16 @@ def test_dry_run_stores_nothing(store):
     assert stats.observations_written == 6
     assert store.observations == [] and store.runs == {}
     assert store.watches[w["id"]]["last_status"] is None
+
+
+def test_scoring_failure_never_loses_prices(store, monkeypatch):
+    import butler_collector.runner as runner
+
+    def broken(*a, **k):
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(runner, "score_and_alert", broken)
+    store.add_watch(destination="BKK")
+    stats = run(store, FakeSource())
+    assert len(store.observations) == 6
+    assert stats.status == "partial" and "scoring" in stats.errors[0]["error"]

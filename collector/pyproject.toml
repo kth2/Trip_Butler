@@ -6,6 +6,7 @@ requires-python = ">=3.11"
 dependencies = [
   "flights==0.11.1",   # fli: Google Flights wrapper (MIT). Pinned: it is unofficial and can change shape.
   "httpx>=0.27,<1",
+  "pywebpush==2.5.0",  # Web Push alerts to the phone
 ]
 
 [project.optional-dependencies]

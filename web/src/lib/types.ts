@@ -1,0 +1,145 @@
+export type Cabin = "economy" | "premium_economy" | "business" | "first";
+export type MaxStops = "any" | "non_stop" | "one_stop" | "two_stops";
+export type Baggage = "carry_on" | "checked";
+export type TripType = "one_way" | "round_trip";
+export type Verdict = "buy" | "wait" | "not_enough_data";
+
+export interface Preferences {
+  id: number;
+  default_origins: string[];
+  departure_countries: string[];
+  adults: number;
+  children: number;
+  infants_in_seat: number;
+  infants_on_lap: number;
+  budget_myr: number | null;
+  trip_nights_min: number | null;
+  trip_nights_max: number | null;
+  flexible_nights_options: number[];
+  window_start_days: number;
+  window_end_days: number;
+  cabin: Cabin;
+  max_stops: MaxStops;
+  baggage: Baggage;
+  checked_bags: number;
+  check_interval_hours: number;
+  searches_per_check: number;
+  results_per_search: number;
+  request_delay_seconds: number;
+  currency: string;
+  buy_percentile: number;
+  min_comparable_medium: number;
+  min_comparable_high: number;
+  history_days: number;
+  checked_bag_fee_myr: number;
+  stop_penalty_myr: number;
+  alert_cooldown_hours: number;
+  alert_min_drop_pct: number;
+  alerts_enabled: boolean;
+}
+
+export interface Watch {
+  id: string;
+  name: string | null;
+  active: boolean;
+  origins: string[] | null;
+  destination_type: string;
+  destination: string | null;
+  trip_type: TripType;
+  depart_from: string | null;
+  depart_to: string | null;
+  trip_nights_min: number | null;
+  trip_nights_max: number | null;
+  adults: number | null;
+  children: number | null;
+  infants_in_seat: number | null;
+  infants_on_lap: number | null;
+  cabin: Cabin | null;
+  max_stops: MaxStops | null;
+  baggage: Baggage | null;
+  checked_bags: number | null;
+  budget_myr: number | null;
+  check_interval_hours: number | null;
+  next_check_at: string;
+  last_checked_at: string | null;
+  last_status: string | null;
+  last_error: string | null;
+  created_at: string;
+}
+
+export interface BestCurrent {
+  watch_id: string;
+  observation_id: number;
+  origin: string;
+  destination: string;
+  trip_type: TripType;
+  depart_date: string;
+  return_date: string | null;
+  price: number;
+  currency: string;
+  airlines: string[] | null;
+  stops: number | null;
+  duration_minutes: number | null;
+  observed_at: string;
+  verify_url: string | null;
+  adjusted_price_myr: number | null;
+  price_percentile: number | null;
+  comparable_count: number | null;
+  verdict: Verdict | null;
+  confidence: "high" | "medium" | "low" | null;
+  reasons: string[] | null;
+}
+
+export interface DailyPrice {
+  watch_id: string;
+  day_myt: string;
+  min_price: number;
+  currency: string;
+  fares: number;
+}
+
+export interface Observation {
+  id: number;
+  run_id: string | null;
+  source: string;
+  origin: string;
+  destination: string;
+  depart_date: string;
+  return_date: string | null;
+  price: number;
+  currency: string;
+  airlines: string[] | null;
+  stops: number | null;
+  duration_minutes: number | null;
+  depart_time: string | null;
+  observed_at: string;
+  verify_url: string | null;
+  rank_in_search: number | null;
+}
+
+export interface Alert {
+  id: string;
+  watch_id: string | null;
+  created_at: string;
+  title: string;
+  body: string | null;
+  verify_url: string | null;
+  price: number | null;
+  dismissed_at: string | null;
+}
+
+export interface Airport {
+  iata_code: string;
+  name: string;
+  municipality: string | null;
+  country_code: string;
+}
+
+export interface CollectorRun {
+  started_at: string;
+  finished_at: string | null;
+  status: string;
+  searches_attempted: number;
+  searches_failed: number;
+  observations_written: number;
+}

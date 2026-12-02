@@ -2,86 +2,96 @@
 
 A personal Android PWA that watches flights from Malaysia to other countries, scores each fare against its own price history, and later helps pick hotels, attractions and a day-by-day plan.
 
-This repository follows the [architecture and build plan](https://claude.ai/artifact/VgPjS9ktn5UDXQhz2GEqWR). It is built in six phases; **phase 1 (collector first)** is what's here now.
+**Open the app:** https://kth2.github.io/Trip_Butler/ (after the setup below). On Android, open it in Chrome and tap *Install app* or *Add to Home screen*.
 
-## Phase 1: collector first
+This repository follows the [architecture and build plan](https://claude.ai/artifact/VgPjS9ktn5UDXQhz2GEqWR).
 
-Price history takes weeks to build up, so the first thing to run is a server-side collector that stores raw prices for the routes you watch.
+## What's built
+
+| Phase | Status | What you get |
+| --- | --- | --- |
+| 1. Collector | done | Server-side price collection for every route you watch, raw prices kept |
+| 2. Flight radar | done | Installable app: route list, price history chart, Buy / Wait verdicts with reasons, alerts on your phone, settings screen |
+| 3 to 6 | next | Opportunity-first search, hotels, attractions and day plans, whole-trip value |
 
 | Part | Where | What it does |
 | --- | --- | --- |
-| Database schema | `supabase/migrations/` | Settings, watches, raw `flight_observations`, run log, and empty `flight_scores` / `alerts` tables for phase 2 |
-| Airport list | `supabase/migrations/*_seed_airports.sql`, `butler sync-airports` | Every Malaysian airport with scheduled flights, refreshed weekly from [OurAirports](https://ourairports.com/data/) |
-| Collector | `collector/` (Python) | Runs [fli](https://github.com/punitarani/fli) (Google Flights) for each due watch and writes raw observations |
-| Schedule | `.github/workflows/collect.yml` | GitHub Actions wakes the collector hourly; each watch is only searched when its own interval says so |
-| Phone-friendly controls | `.github/workflows/manage.yml` | Add, pause and remove watches and change settings from the GitHub app, until the app's settings screen arrives in phase 2 |
-
-**Done when** (from the plan): 5 watched routes, from any Malaysian airport you pick, collect prices every 6 to 12 hours for a week without failing. Check with `butler health` or the `collector_daily_health` view.
+| Database | `supabase/migrations/` | Settings, watches, raw `flight_observations`, separate `flight_scores`, alerts, push subscriptions, sign-in lock |
+| Collector | `collector/` (Python) | Runs [fli](https://github.com/punitarani/fli) (Google Flights) for each due watch, SerpApi as an optional fallback, then the value engine and alerts |
+| Value engine | `collector/src/butler_collector/engine.py` | Fixed arithmetic: adjusted price, percentile against that route and month's history, Buy / Wait / Not enough data |
+| App | `web/` (React PWA) | Radar, route detail with chart, add and edit routes, alerts, settings, Web Push |
+| Schedules | `.github/workflows/` | Hourly collection, weekly airport refresh, app publishing, one-tap setup |
 
 ### Rules the code follows
 
-- **Nothing about your trip is hardcoded.** Departure airports, travellers, budget, trip length, check interval, cabin, baggage and routes are all rows in `preferences` and `watches`. A watch inherits any blank from `preferences`. If something required was never chosen (for example no departure airport), the watch is skipped with a clear message instead of guessing.
-- **Every Malaysian airport can be chosen.** The list comes from OurAirports filtered by `preferences.departure_countries` (default `MY`; add `SG` to allow Singapore).
-- **Raw prices and scores are kept apart.** Collectors only append to `flight_observations` (with source, time, currency, group size and a link to verify the price). Scores go in `flight_scores`, written only by the deterministic value engine in phase 2, and can be thrown away and recomputed at any time.
-- **No made-up prices.** Every stored price is what the source quoted for that exact group of travellers, not a single fare multiplied.
-- **Polite to the source.** fli is unofficial, so the check interval can't go below 6 hours, each check makes only `searches_per_check` requests (default 6) with a delay between them, and a cursor rotates through your travel window so every date gets covered over a few checks.
+- **Nothing about your trip is hardcoded.** Departure airports, travellers, budget, trip length, check interval, cabin, baggage and routes are all settings. A route inherits anything it leaves blank from your defaults. If something required was never chosen (for example no departure airport), the route is skipped with a clear message instead of guessing.
+- **Every Malaysian airport can be chosen.** The list comes from OurAirports filtered by your departure countries (Malaysia by default; Singapore is one tick away).
+- **Raw prices and scores are kept apart.** Collectors only append to `flight_observations` (with source, time, currency, group size and a link to verify the price). Verdicts go in `flight_scores`, written only by the value engine, and can be thrown away and recomputed at any time.
+- **No made-up prices.** Every stored price is what the source quoted for that exact group of travellers, not one fare multiplied. Verdicts are plain arithmetic, and each one lists the rules it used.
+- **Polite to the source.** fli is unofficial, so a route is never checked more than every 6 hours, each check makes only a few requests with a delay between them, and the dates rotate so the whole travel window gets covered over a few checks.
+- **Private.** The first account that signs in becomes the owner. Row level security means nobody else can read or change anything, even with the app link.
 
-## Setup
+## Setup (about 15 minutes, all doable on a phone)
 
-1. **Create a Supabase project** (free tier is enough) at [supabase.com](https://supabase.com).
-2. **Create the tables.** In the Supabase dashboard open *SQL Editor*, then paste and run each file in `supabase/migrations/` in name order. (Or with the Supabase CLI: `supabase link` then `supabase db push`.)
-3. **Add two repository secrets** in GitHub under *Settings > Secrets and variables > Actions*:
-   - `SUPABASE_URL`: *Project Settings > API > Project URL*
-   - `SUPABASE_SERVICE_ROLE_KEY`: *Project Settings > API > service_role key*. Keep this one secret; it is only used by the collector.
-4. **Refresh the airport list:** *Actions > Sync airports > Run workflow*.
-5. **Choose your defaults:** *Actions > Manage watches and settings > Run workflow*, action `set-settings`, for example:
-   `default_origins=KUL,PEN adults=2 check_interval_hours=12 baggage=checked checked_bags=1`
-6. **Add watches:** same workflow, action `add-watch`, with `to` = `BKK`, and optionally `from`, `dates`, `nights`, `one_way`, or extras like `--adults 2 --interval 6 --budget 2500 --name Bangkok`.
-7. **Check a search works:** action `try-search` with `from`, `to` and `dates` (stores nothing).
+1. **Create a Supabase project.** Sign up at [supabase.com](https://supabase.com) (signing in with GitHub is fine), tap *New project*, name it `trip-butler`, pick the **Singapore** region, and set a database password. Write the password down.
+2. **Copy four values from Supabase:**
+   - *Project Settings > API Keys*: the **Project URL**, the **anon public** key and the **service_role** key (on newer projects these are under *Legacy API keys*; the newer *publishable* and *secret* keys also work).
+   - Tap **Connect** at the top, choose **Session pooler**, and copy the connection string. Replace `[YOUR-PASSWORD]` in it with the password from step 1.
+3. **Add them as GitHub secrets.** In this repository go to *Settings > Secrets and variables > Actions > New repository secret* and add:
+   - `SUPABASE_URL`: the Project URL
+   - `SUPABASE_ANON_KEY`: the anon public key
+   - `SUPABASE_SERVICE_ROLE_KEY`: the service_role key (keep this one private)
+   - `SUPABASE_DB_URL`: the Session pooler connection string
+   - optional `SERPAPI_KEY`: a [SerpApi](https://serpapi.com) key, used only when fli fails
+4. **Create your login.** In Supabase go to *Authentication > Users > Add user > Create new user*, enter your email and a password, and tick *Auto Confirm User*.
+5. **Run the setup.** In GitHub go to *Actions > Set up or update > Run workflow*. It creates the tables, loads airports, makes the notification keys and publishes the app with your Supabase address.
+6. **Open the app** at https://kth2.github.io/Trip_Butler/, sign in, and install it to your home screen. Then pick your departure airports in *Settings*, turn on notifications, and add routes with *+ Route*.
 
-The hourly *Collect flight prices* workflow then does the rest. Scheduled workflows only run from the default branch, so they start once this is merged to `main`.
+The hourly *Collect flight prices* workflow does the rest. A route needs about 10 checks of history before it gets a Buy or Wait verdict, so expect the first verdicts after a few days.
 
-### Settings reference
+## Settings reference
 
-All live in the single `preferences` row; every watch can override the ones marked ✱.
+All of these are on the app's *Settings* screen (stored in the `preferences` row); each route can override the ones marked ✱.
 
 | Setting | Meaning | Starting value |
 | --- | --- | --- |
-| `default_origins` | Departure airports used when a watch has none | none, choose on first use |
-| `departure_countries` | Countries whose airports you can depart from | `{MY}` |
+| `default_origins` | Departure airports used when a route has none | none, choose on first use |
+| `departure_countries` | Countries whose airports you can depart from | Malaysia |
 | `adults` ✱ `children` ✱ `infants_in_seat` ✱ `infants_on_lap` ✱ | Travellers, priced as a group | 1 adult |
 | `budget_myr` ✱ | Budget per trip in MYR, blank = flexible | flexible |
 | `trip_nights_min` ✱ `trip_nights_max` ✱ | Trip length, blank = flexible | flexible |
-| `flexible_nights_options` | Lengths tried when trip length is flexible | `{3,5,7}` |
-| `window_start_days`, `window_end_days` | Rolling travel window when a watch has no dates | 14 to 120 days ahead |
-| `check_interval_hours` ✱ | How often a watch is checked (6 or more) | 12 |
+| `flexible_nights_options` | Lengths tried when trip length is flexible | 3, 5, 7 |
+| `window_start_days`, `window_end_days` | Rolling travel window when a route has no dates | 14 to 120 days ahead |
+| `check_interval_hours` ✱ | How often a route is checked (6 or more) | 12 |
 | `cabin` ✱, `max_stops` ✱ | Cabin class and stops | economy, any |
-| `baggage` ✱, `checked_bags` ✱ | Carry-on only, or include checked bags (the value engine adds bag fees) | carry-on only |
+| `baggage` ✱, `checked_bags` ✱ | Carry-on only, or include checked bags | carry-on only |
+| `buy_percentile` | Buy when a fare is in this cheapest % of history | 20 |
+| `min_comparable_medium`, `min_comparable_high` | Fares needed for a verdict, and for high confidence | 10, 30 |
+| `history_days` | How far back to compare | 180 |
+| `checked_bag_fee_myr`, `stop_penalty_myr` | Added to a fare before comparing (per bag per person per flight; per stop) | RM80, RM40 |
+| `alerts_enabled`, `alert_cooldown_hours`, `alert_min_drop_pct` | When to alert again for the same route | on, 24 h, 5% |
 | `searches_per_check`, `results_per_search`, `request_delay_seconds` | How much each check asks the source for | 6, 5, 3 s |
-| `currency` | Currency prices are requested in | MYR |
-| `score_weights` | Value engine weights (phase 2+) | 25 / 25 / 20 / 15 / 15 |
+| `score_weights` | Whole-trip weights (phase 6) | 25 / 25 / 20 / 15 / 15 |
 
-## Running the collector yourself
+## Running things yourself
 
 ```bash
-cd collector
-pip install -e '.[dev]'
+cd web && npm install && npm run dev          # app; put VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in web/.env.local
+cd collector && pip install -e '.[dev]' && pytest
 export SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=...
-butler try --from KUL --to BKK --date 2027-03-10 --return 2027-03-15
-butler settings set default_origins=KUL adults=2
-butler watch add --to NRT --nights 5-7
+butler try --from KUL --to BKK --date 2027-03-10 --return 2027-03-15   # one search, nothing stored
 butler run --dry-run
-butler health
-pytest            # unit tests, plus migration tests if Postgres is installed
+butler rescore --days 30                      # recompute verdicts after changing the deal rules
+butler push-test                              # send a test notification
+butler health                                 # runs per day
 ```
+
+The *Manage watches and settings* workflow runs the same commands from the GitHub app.
 
 ## Costs and limits
 
-- Supabase free tier and GitHub Actions cover phase 1. In a private repo the hourly wake-up uses about 720 to 900 of the 2,000 free Actions minutes a month; a public repo has no limit.
+- Supabase free tier, GitHub Actions and GitHub Pages cover phases 1 and 2. This repository is public, so Actions minutes are free. Your data lives in Supabase, not in the repository.
+- Free Supabase projects pause after a week with no activity. The hourly collector keeps it active.
 - GitHub may delay scheduled runs at busy times, and turns schedules off after 60 days without repository activity. Re-enable them from the Actions tab if that happens.
-- fli is unofficial and can break when Google changes its pages. The version is pinned, failures are logged per search in `collector_runs.errors`, and each row keeps the raw payload. SerpApi is added as a fallback source in phase 2.
-- fli can't currently add bag fees to prices, so every row is stored with `price_includes_bags = false` and what you asked for in `bags_wanted`, for the value engine to adjust.
-
-## What's next
-
-Phase 2 (flight radar): installable PWA shell, settings screen, watch list, price history chart, deterministic value engine (percentiles, Buy / Wait / Not enough data with confidence), Web Push alerts, SerpApi fallback.
+- fli is unofficial and can break when Google changes its pages. The version is pinned, failures are logged per search in `collector_runs.errors`, and each row keeps the raw payload. Add a `SERPAPI_KEY` secret for a fallback (250 free searches a month; the collector uses at most 3 per run).
+- fli can't add bag fees to prices, so the value engine adds your bag fee estimate before comparing.

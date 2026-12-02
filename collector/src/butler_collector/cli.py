@@ -9,6 +9,8 @@ exists, this is how you choose airports, travellers and routes.
     butler watch add --to BKK [--from KUL,PEN] [--one-way] [--dates 2027-03-01..2027-03-31] [--nights 4-6]
     butler watch list | pause ID | resume ID | remove ID
     butler try --from KUL --to BKK --date 2027-03-10 [--return 2027-03-15]   one search, nothing stored
+    butler rescore [--days 30]      recompute scores after changing the rules
+    butler push-test                send a test notification
     butler health                   runs per day, for the "a week without failing" check
 
 Needs SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in the environment
@@ -150,13 +152,27 @@ def _print(obj: Any) -> None:
     print(json.dumps(obj, indent=2, default=str, ensure_ascii=False))
 
 
-def cmd_run(a: argparse.Namespace) -> int:
-    from butler_collector.runner import run_once
-    from butler_collector.sources import FliSource
+def _source():
+    import os
 
+    from butler_collector.sources import FliSource
+    from butler_collector.sources.serpapi_source import FallbackSource, SerpApiSource
+
+    key = os.environ.get("SERPAPI_KEY")
+    return FallbackSource(FliSource(), SerpApiSource(key) if key else None)
+
+
+def cmd_run(a: argparse.Namespace) -> int:
+    from butler_collector.push import WebPusher, ensure_keys
+    from butler_collector.runner import run_once
+
+    store = _store()
+    if not a.dry_run:
+        ensure_keys(store)  # so the app can offer notifications from day one
     stats = run_once(
-        _store(),
-        FliSource(),
+        store,
+        _source(),
+        pusher=None if a.dry_run else WebPusher(store),
         trigger=a.trigger,
         max_watches=a.max_watches,
         deadline_seconds=a.max_minutes * 60 if a.max_minutes else None,
@@ -171,6 +187,8 @@ def cmd_run(a: argparse.Namespace) -> int:
             "searches": stats.searches_attempted,
             "failed": stats.searches_failed,
             "observations": stats.observations_written,
+            "scored": stats.scored,
+            "alerts": stats.alerts,
             "errors": stats.errors[:10],
         }
     )
@@ -182,10 +200,14 @@ def cmd_sync_airports(a: argparse.Namespace) -> int:
 
     store = _store()
     countries = a.countries and _codes(a.countries) or store.get_preferences()["departure_countries"]
-    rows = parse_airports(fetch_airports_csv(), countries)
+    rows = parse_airports(fetch_airports_csv(), countries, destinations=True)
     n = store.upsert_airports(rows)
-    scheduled = sum(1 for r in rows if r["scheduled_service"])
-    print(f"Synced {n} airports for {', '.join(countries)} ({scheduled} with scheduled flights).")
+    home = [r for r in rows if r["country_code"] in countries]
+    scheduled = sum(1 for r in home if r["scheduled_service"])
+    print(
+        f"Synced {n} airports: {len(home)} in {', '.join(countries)} ({scheduled} with scheduled flights), "
+        f"the rest as destinations."
+    )
     return 0
 
 
@@ -279,6 +301,42 @@ def cmd_try(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_rescore(a: argparse.Namespace) -> int:
+    """Recompute scores for recent observations with the current rules."""
+    from datetime import timedelta
+
+    from butler_collector.engine import comparable_key, month_bounds, score_observation
+
+    store = _store()
+    prefs = store.get_preferences()
+    now = datetime.now(timezone.utc)
+    obs = store.recent_observations(now - timedelta(days=a.days), 20000)
+    budgets = {w["id"]: w.get("budget_myr") for w in store.list_watches()}
+    since = now - timedelta(days=int(prefs["history_days"]))
+    cache: dict = {}
+    rows = []
+    for o in obs:
+        key = comparable_key(o)
+        if key not in cache:
+            start, end = month_bounds(date.fromisoformat(str(o["depart_date"])[:10]))
+            cache[key] = store.comparable_observations(o, start, end, since)
+        budget = budgets.get(o.get("watch_id"))
+        budget = budget if budget is not None else prefs.get("budget_myr")
+        rows.append(score_observation(o, cache[key], prefs, float(budget) if budget is not None else None).row())
+    for i in range(0, len(rows), 500):
+        store.upsert_scores(rows[i : i + 500])
+    print(f"Rescored {len(rows)} observations from the last {a.days} days.")
+    return 0
+
+
+def cmd_push_test(a: argparse.Namespace) -> int:
+    from butler_collector.push import WebPusher
+
+    n = WebPusher(_store()).send({"title": "Trip Butler", "body": "Test notification: alerts reach this phone.", "url": None})
+    print(f"Sent to {n} device(s).")
+    return 0 if n else 1
+
+
 def cmd_health(a: argparse.Namespace) -> int:
     rows = _store().daily_health(a.days)
     for r in rows:
@@ -351,6 +409,12 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--currency", default="MYR")
     t.add_argument("--results", type=int, default=5)
     t.set_defaults(fn=cmd_try)
+
+    rs = sub.add_parser("rescore", help="Recompute scores with the current rules")
+    rs.add_argument("--days", type=int, default=30)
+    rs.set_defaults(fn=cmd_rescore)
+
+    sub.add_parser("push-test", help="Send a test notification to your phone").set_defaults(fn=cmd_push_test)
 
     h = sub.add_parser("health", help="Runs per day")
     h.add_argument("--days", type=int, default=14)

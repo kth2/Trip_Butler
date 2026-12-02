@@ -1,0 +1,213 @@
+import { useEffect, useState } from "react";
+import { must, supabase } from "../lib/supabase";
+import type { BestCurrent, HotelWatch, Preferences, Watch } from "../lib/types";
+import { routeLabel } from "./Radar";
+import { ErrorBox, Field, Section } from "./ui";
+
+interface Form {
+  city: string;
+  checkin: string;
+  checkout: string;
+  adults: string;
+  rooms: string;
+  budget_night_myr: string;
+  min_stars: string;
+  min_rating: string;
+  hotel_query: string;
+  trip_watch_id: string;
+  name: string;
+  check_interval_hours: string;
+}
+
+const s = (v: unknown) => (v === null || v === undefined ? "" : String(v));
+
+/** City for an airport code, from the airports table ("NRT" -> "Narita", "BKK" -> "Bangkok"). */
+async function cityFor(code: string | null): Promise<string> {
+  if (!code) return "";
+  const { data } = await supabase().from("airports").select("municipality,name").eq("iata_code", code).maybeSingle();
+  const row = data as { municipality: string | null; name: string } | null;
+  return row?.municipality || "";
+}
+
+export function HotelForm({
+  hotel,
+  tripId,
+  watches,
+  best,
+  prefs,
+  onSaved,
+  onCancel,
+}: {
+  hotel?: HotelWatch;
+  tripId?: string;
+  watches: Watch[];
+  best: BestCurrent[];
+  prefs: Preferences | null;
+  onSaved: (id: string) => void;
+  onCancel: () => void;
+}) {
+  const [f, setF] = useState<Form>(() => ({
+    city: hotel?.city ?? "",
+    checkin: hotel?.checkin ?? "",
+    checkout: hotel?.checkout ?? "",
+    adults: s(hotel?.adults),
+    rooms: s(hotel?.rooms ?? 1),
+    budget_night_myr: s(hotel?.budget_night_myr),
+    min_stars: s(hotel?.min_stars),
+    min_rating: s(hotel?.min_rating),
+    hotel_query: hotel?.hotel_query ?? "",
+    trip_watch_id: hotel?.trip_watch_id ?? tripId ?? "",
+    name: hotel?.name ?? "",
+    check_interval_hours: s(hotel?.check_interval_hours),
+  }));
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }));
+
+  // A new hotel watch for a trip starts with that trip's city and best dates.
+  useEffect(() => {
+    if (hotel || !tripId) return;
+    const w = watches.find((x) => x.id === tripId);
+    const b = best.find((x) => x.watch_id === tripId);
+    cityFor(w?.destination ?? null).then((city) =>
+      setF((x) => ({
+        ...x,
+        city: x.city || city,
+        checkin: x.checkin || b?.depart_date || w?.depart_from || "",
+        checkout: x.checkout || b?.return_date || "",
+        name: x.name || w?.name || "",
+      })),
+    );
+  }, [hotel, tripId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const defaultGuests = (prefs?.adults ?? 1) + (prefs?.children ?? 0);
+  const nights =
+    f.checkin && f.checkout ? Math.round((Date.parse(f.checkout) - Date.parse(f.checkin)) / 86400000) : null;
+
+  const save = async () => {
+    setError(null);
+    if (f.city.trim().length < 2) return setError("Type the city or area to stay in.");
+    if (!f.checkin || !f.checkout || nights === null || nights < 1) return setError("Pick a check-out date after check-in.");
+    if (nights > 30) return setError("Stays up to 30 nights can be watched.");
+    if (f.checkin <= new Date().toISOString().slice(0, 10)) return setError("Check-in must be in the future.");
+    const num = (v: string) => (v.trim() === "" ? null : Number(v));
+    const row = {
+      city: f.city.trim(),
+      checkin: f.checkin,
+      checkout: f.checkout,
+      adults: num(f.adults),
+      rooms: num(f.rooms) ?? 1,
+      budget_night_myr: num(f.budget_night_myr),
+      min_stars: num(f.min_stars),
+      min_rating: num(f.min_rating),
+      hotel_query: f.hotel_query.trim() || null,
+      trip_watch_id: f.trip_watch_id || null,
+      name: f.name.trim() || null,
+      check_interval_hours: num(f.check_interval_hours),
+      next_check_at: new Date().toISOString(),
+    };
+    setBusy(true);
+    try {
+      if (hotel) {
+        must(await supabase().from("hotel_watches").update({ ...row, updated_at: new Date().toISOString() }).eq("id", hotel.id));
+        onSaved(hotel.id);
+      } else {
+        const created = must(await supabase().from("hotel_watches").insert(row).select("id").single()) as { id: string };
+        onSaved(created.id);
+      }
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      <Section title={hotel ? "Edit hotel watch" : "Watch hotel prices"} note="Prices come from Google Hotels for your exact dates and guests.">
+        <Field label="City or area">
+          <input className="input" placeholder="e.g. Bangkok, Shinjuku, Seoul" value={f.city} onChange={(e) => set("city", e.target.value)} />
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Check-in">
+            <input className="input" type="date" value={f.checkin} onChange={(e) => set("checkin", e.target.value)} />
+          </Field>
+          <Field label="Check-out" hint={nights && nights > 0 ? `${nights} night${nights > 1 ? "s" : ""}` : undefined}>
+            <input className="input" type="date" value={f.checkout} onChange={(e) => set("checkout", e.target.value)} />
+          </Field>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Guests">
+            <input
+              className="input"
+              inputMode="numeric"
+              placeholder={String(defaultGuests)}
+              value={f.adults}
+              onChange={(e) => set("adults", e.target.value.replace(/\D/g, ""))}
+            />
+          </Field>
+          <Field label="Most per night (RM)" hint="Only a Buy within this sends an alert.">
+            <input
+              className="input"
+              inputMode="decimal"
+              placeholder="flexible"
+              value={f.budget_night_myr}
+              onChange={(e) => set("budget_night_myr", e.target.value.replace(/[^\d.]/g, ""))}
+            />
+          </Field>
+          <Field label="Stars">
+            <select className="input" value={f.min_stars} onChange={(e) => set("min_stars", e.target.value)}>
+              <option value="">Any</option>
+              <option value="3">3 stars and up</option>
+              <option value="4">4 stars and up</option>
+              <option value="5">5 stars</option>
+            </select>
+          </Field>
+          <Field label="Guest rating">
+            <select className="input" value={f.min_rating} onChange={(e) => set("min_rating", e.target.value)}>
+              <option value="">Any</option>
+              <option value="3.5">3.5 and up</option>
+              <option value="4">4.0 and up</option>
+              <option value="4.5">4.5 and up</option>
+            </select>
+          </Field>
+        </div>
+        <Field label="One hotel only (optional)" hint="Type part of its name to follow that hotel's price instead of the cheapest.">
+          <input className="input" placeholder="e.g. Centara" value={f.hotel_query} onChange={(e) => set("hotel_query", e.target.value)} />
+        </Field>
+        <Field label="Part of a trip">
+          <select className="input" value={f.trip_watch_id} onChange={(e) => set("trip_watch_id", e.target.value)}>
+            <option value="">Not linked to a flight</option>
+            {watches.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.name ? `${w.name} · ` : ""}
+                {routeLabel(w, prefs)}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Name (optional)">
+            <input className="input" placeholder="e.g. Tokyo sakura" value={f.name} onChange={(e) => set("name", e.target.value)} />
+          </Field>
+          <Field label="Check prices">
+            <select className="input" value={f.check_interval_hours} onChange={(e) => set("check_interval_hours", e.target.value)}>
+              <option value="">My default{prefs ? ` (${prefs.check_interval_hours} h)` : ""}</option>
+              <option value="6">Every 6 hours</option>
+              <option value="12">Every 12 hours</option>
+              <option value="24">Daily</option>
+            </select>
+          </Field>
+        </div>
+      </Section>
+      <ErrorBox error={error} />
+      <div className="grid grid-cols-2 gap-2">
+        <button className="btn-ghost" onClick={onCancel} disabled={busy}>
+          Cancel
+        </button>
+        <button className="btn-primary" onClick={save} disabled={busy}>
+          {busy ? "Saving…" : hotel ? "Save" : "Start watching"}
+        </button>
+      </div>
+    </div>
+  );
+}

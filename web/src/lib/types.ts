@@ -210,3 +210,86 @@ export interface ExploreResult {
   confirmed_at: string | null;
   confirm_error: string | null;
 }
+
+export interface HotelWatch {
+  id: string;
+  created_at: string;
+  name: string | null;
+  active: boolean;
+  trip_watch_id: string | null;
+  city: string;
+  hotel_query: string | null;
+  checkin: string;
+  checkout: string;
+  adults: number | null;
+  rooms: number;
+  min_stars: number | null;
+  min_rating: number | null;
+  budget_night_myr: number | null;
+  check_interval_hours: number | null;
+  next_check_at: string;
+  last_checked_at: string | null;
+  last_status: string | null;
+  last_error: string | null;
+  booked_at: string | null;
+  booked_price: number | null;
+}
+
+export interface HotelSeller {
+  name: string;
+  price: number;
+  currency: string | null;
+  is_hotel: boolean;
+  url: string | null;
+}
+
+export interface HotelBest {
+  hotel_watch_id: string;
+  observation_id: number;
+  hotel_name: string;
+  stars: number | null;
+  rating: number | null;
+  reviews: number | null;
+  checkin: string;
+  checkout: string;
+  nights: number;
+  price_nightly: number | null;
+  price_total: number;
+  currency: string;
+  deal: string | null;
+  page_url: string | null;
+  seller_name: string | null;
+  seller_price: number | null;
+  seller_url: string | null;
+  sellers: HotelSeller[] | null;
+  observed_at: string;
+  total_myr: number | null;
+  nightly_myr: number | null;
+  price_percentile: number | null;
+  comparable_count: number | null;
+  verdict: Verdict | null;
+  confidence: "high" | "medium" | "low" | null;
+  reasons: string[] | null;
+}
+
+export interface HotelObservation {
+  id: number;
+  observed_at: string;
+  hotel_name: string;
+  stars: number | null;
+  rating: number | null;
+  reviews: number | null;
+  price_nightly: number | null;
+  price_total: number;
+  currency: string;
+  deal: string | null;
+  page_url: string | null;
+  rank_in_search: number | null;
+}
+
+export interface HotelDaily {
+  hotel_watch_id: string;
+  day_myt: string;
+  min_total_myr: number;
+  checks: number;
+}

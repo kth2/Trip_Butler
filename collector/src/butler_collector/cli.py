@@ -9,6 +9,7 @@ exists, this is how you choose airports, travellers and routes.
     butler watch add --to BKK [--from KUL,PEN] [--one-way] [--dates 2027-03-01..2027-03-31] [--nights 4-6]
     butler watch list | pause ID | resume ID | remove ID
     butler try --from KUL --to BKK --date 2027-03-10 [--return 2027-03-15]   one search, nothing stored
+    butler try-hotels --city Bangkok --checkin 2027-01-12 --checkout 2027-01-16 [--adults 2]   nothing stored
     butler try-explore --from KUL --date 2027-03-10 [--nights 5] [--region asia]   one Explore search, nothing stored
     butler rescore [--days 30]      recompute scores after changing the rules
     butler push-test                send a test notification
@@ -172,6 +173,42 @@ def explore(store: Any, source: Any) -> None:
         logging.getLogger(__name__).exception("Explore requests failed: %s", e)
 
 
+def hotels(store: Any, a: argparse.Namespace, pusher: Any) -> None:
+    from butler_collector.hotels import GoogleHotelsSource, run_hotels
+
+    try:
+        got = run_hotels(store, GoogleHotelsSource(), trigger=a.trigger, pusher=pusher, dry_run=a.dry_run)
+        if got:
+            _print({"hotels": {k: got[k] for k in ("checked", "failed", "stored", "alerts")}})
+    except Exception as e:  # never let hotel problems hide the flight results
+        logging.getLogger(__name__).exception("Hotel checks failed: %s", e)
+
+
+def cmd_try_hotels(a: argparse.Namespace) -> int:
+    from butler_collector.hotels import GoogleHotelsSource
+    from butler_collector.sources import SourceError
+
+    src = GoogleHotelsSource()
+    checkin, checkout = date.fromisoformat(a.checkin), date.fromisoformat(a.checkout)
+    try:
+        found = sorted(src.search(a.city, checkin, checkout, a.adults), key=lambda h: h["price_total"])
+    except SourceError as e:
+        print(f"Hotel search failed: {e}", file=sys.stderr)
+        return 1
+    for h in found[: a.results]:
+        print(f"{h['price_total']:>9.2f} {h['currency']} total ({h['price_nightly']} nightly)  {h['hotel_name']}  "
+              f"{h['stars'] or '-'}*  {h['rating'] or '-'} ({h['reviews'] or 0})  {h['deal'] or ''}")
+    print(f"{len(found)} hotels with a price.")
+    if found and found[0].get("page_url"):
+        print(f"Sellers for {found[0]['hotel_name']}:")
+        try:
+            for s in src.sellers(found[0]["page_url"])[:6]:
+                print(f"   {s['price']:>9.2f} {s['currency']}  {s['name']}{' (hotel)' if s['is_hotel'] else ''}")
+        except SourceError as e:
+            print(f"   lookup failed: {e}")
+    return 0
+
+
 def cmd_run(a: argparse.Namespace) -> int:
     from butler_collector.push import WebPusher, ensure_keys
     from butler_collector.runner import run_once
@@ -197,6 +234,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     )
     if not a.dry_run:
         explore(store, source)  # anything asked for while this run was busy
+    hotels(store, a, None if a.dry_run else WebPusher(store))
     if stats is None:
         return 0
     _print(
@@ -458,6 +496,14 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--currency", default="MYR")
     t.add_argument("--results", type=int, default=5)
     t.set_defaults(fn=cmd_try)
+
+    th = sub.add_parser("try-hotels", help="Run one hotel search and print it (stores nothing)")
+    th.add_argument("--city", required=True)
+    th.add_argument("--checkin", required=True)
+    th.add_argument("--checkout", required=True)
+    th.add_argument("--adults", type=int, default=2)
+    th.add_argument("--results", type=int, default=12)
+    th.set_defaults(fn=cmd_try_hotels)
 
     te = sub.add_parser("try-explore", help="Run one Explore search and print it (stores nothing)")
     te.add_argument("--from", dest="origin", required=True)

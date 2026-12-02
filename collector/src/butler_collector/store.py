@@ -45,6 +45,14 @@ class Store(Protocol):
     def set_config(self, key: str, value: str, secret: bool) -> None: ...
     def daily_health(self, days: int) -> list[dict[str, Any]]: ...
     def pending_explore_requests(self, limit: int) -> list[dict[str, Any]]: ...
+    def due_hotel_watches(self, now: datetime, limit: int) -> list[dict[str, Any]]: ...
+    def update_hotel_watch(self, watch_id: str, fields: dict[str, Any]) -> None: ...
+    def insert_hotel_observations(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]: ...
+    def insert_hotel_scores(self, rows: list[dict[str, Any]]) -> None: ...
+    def hotel_history(self, watch_id: str, since: datetime) -> list[float]: ...
+    def last_hotel_alert(self, watch_id: str) -> dict[str, Any] | None: ...
+    def fx_rate(self, base: str, quote: str, since: date) -> float | None: ...
+    def save_fx_rate(self, row: dict[str, Any]) -> None: ...
     def update_explore_request(self, request_id: str, fields: dict[str, Any]) -> None: ...
     def insert_explore_results(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]: ...
     def update_explore_result(self, result_id: int, fields: dict[str, Any]) -> None: ...
@@ -288,3 +296,47 @@ class SupabaseStore:
 
     def update_explore_result(self, result_id: int, fields: dict[str, Any]) -> None:
         self._req("PATCH", "explore_results", {"id": f"eq.{result_id}"}, fields, "return=minimal")
+
+    # -- hotels ------------------------------------------------------------
+    def due_hotel_watches(self, now: datetime, limit: int) -> list[dict[str, Any]]:
+        return self._req("GET", "hotel_watches", {
+            "active": "is.true", "next_check_at": f"lte.{now.isoformat()}",
+            "order": "next_check_at.asc", "limit": str(limit), "select": "*",
+        })
+
+    def update_hotel_watch(self, watch_id: str, fields: dict[str, Any]) -> None:
+        self._req("PATCH", "hotel_watches", {"id": f"eq.{watch_id}"}, fields, "return=minimal")
+
+    def insert_hotel_observations(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if not rows:
+            return []
+        return self._req("POST", "hotel_observations", {"select": "*"}, rows, "return=representation")
+
+    def insert_hotel_scores(self, rows: list[dict[str, Any]]) -> None:
+        if rows:
+            self._req("POST", "hotel_scores", {"on_conflict": "observation_id,engine_version"}, rows,
+                      "resolution=merge-duplicates,return=minimal")
+
+    def hotel_history(self, watch_id: str, since: datetime) -> list[float]:
+        rows = self._req("GET", "hotel_scores", [
+            ("select", "total_myr,hotel_observations!inner(hotel_watch_id)"),
+            ("hotel_observations.hotel_watch_id", f"eq.{watch_id}"),
+            ("computed_at", f"gte.{since.isoformat()}"),
+            ("total_myr", "not.is.null"),
+        ])
+        return [float(r["total_myr"]) for r in rows]
+
+    def last_hotel_alert(self, watch_id: str) -> dict[str, Any] | None:
+        rows = self._req("GET", "alerts", {"select": "*", "hotel_watch_id": f"eq.{watch_id}",
+                                           "order": "created_at.desc", "limit": "1"})
+        return rows[0] if rows else None
+
+    def fx_rate(self, base: str, quote: str, since: date) -> float | None:
+        rows = self._req("GET", "fx_rates", {"select": "rate", "base": f"eq.{base}", "quote": f"eq.{quote}",
+                                             "rate_date": f"gte.{since.isoformat()}", "order": "rate_date.desc",
+                                             "limit": "1"})
+        return float(rows[0]["rate"]) if rows else None
+
+    def save_fx_rate(self, row: dict[str, Any]) -> None:
+        self._req("POST", "fx_rates", {"on_conflict": "rate_date,base,quote,source"}, row,
+                  "resolution=merge-duplicates,return=minimal")

@@ -219,3 +219,23 @@ def test_explore_tables_and_check_now(psql):
     psql("insert into app_config (key, value) values ('github_repo', 'kth2/Trip_Butler')")
     # pg_net isn't installed in this test database.
     assert psql(as_user(OWNER, "select run_collector_now()")).splitlines()[-1] == "unavailable"
+
+
+def test_hotel_tables_views_and_privacy(psql):
+    hid = psql(as_user(OWNER, "insert into hotel_watches (city, checkin, checkout, min_stars) "
+                              "values ('Bangkok', '2027-01-12', '2027-01-16', 4) returning id")).splitlines()[-1]
+    assert psql(as_user(STRANGER, "select count(*) from hotel_watches")).splitlines()[-1] == "0"
+    with pytest.raises(subprocess.CalledProcessError):
+        psql(as_user(OWNER, "insert into hotel_watches (city, checkin, checkout) values ('X', '2027-01-16', '2027-01-12')"))
+    oid = psql(f"insert into hotel_observations (hotel_watch_id, city, checkin, checkout, nights, adults, hotel_name, "
+               f"price_total, currency, sellers) values ('{hid}', 'Bangkok', '2027-01-12', '2027-01-16', 4, 2, "
+               f"'Centara Life', 239, 'USD', '[{{\"name\":\"Agoda\",\"price\":230}}]') returning id").splitlines()[0]
+    psql(f"insert into hotel_scores (observation_id, engine_version, total_myr, nightly_myr, verdict, confidence) "
+         f"values ({oid}, 'h1', 1075.5, 268.88, 'not_enough_data', 'low')")
+    assert psql(as_user(OWNER, "select hotel_name || ' ' || total_myr from hotel_best_current")).splitlines()[-1] == "Centara Life 1075.50"
+    assert psql(as_user(STRANGER, "select count(*) from hotel_best_current")).splitlines()[-1] == "0"
+    assert psql(as_user(OWNER, "select count(*) from hotel_price_daily")).splitlines()[-1] == "1"
+    psql(f"insert into alerts (hotel_watch_id, hotel_observation_id, title, price, currency, verdict) "
+         f"values ('{hid}', {oid}, 'Buy', 1075.5, 'MYR', 'buy')")
+    psql(as_user(OWNER, f"update hotel_watches set active = false, booked_at = now(), booked_price = 1000 where id = '{hid}'"))
+    assert psql(f"select active from hotel_watches where id = '{hid}'") == "f"

@@ -1,5 +1,6 @@
 import { ago, money, stopsLabel, tripDates, until, airlinesLabel } from "../lib/format";
-import type { BestCurrent, CollectorRun, DailyPrice, Preferences, Watch } from "../lib/types";
+import type { BestCurrent, CollectorRun, DailyPrice, HotelBest, HotelWatch, Preferences, Watch } from "../lib/types";
+import { hotelLabel, hotelPrice, stayDates } from "./HotelDetail";
 import { PriceChart } from "./PriceChart";
 import { Empty, VerdictBadge } from "./ui";
 
@@ -16,7 +17,15 @@ export function Radar({
   lastRun,
   onOpen,
   onAdd,
+  hotels = [],
+  hotelBest = [],
+  onOpenHotel,
+  onAddHotel,
 }: {
+  hotels?: HotelWatch[];
+  hotelBest?: HotelBest[];
+  onOpenHotel?: (id: string) => void;
+  onAddHotel?: () => void;
   watches: Watch[];
   best: BestCurrent[];
   daily: DailyPrice[];
@@ -82,6 +91,50 @@ export function Radar({
                   )}
                 </span>
                 <span>{w.booked_at ? "Booked" : w.active ? `Next ${until(w.next_check_at)}` : "Paused"}</span>
+              </div>
+            </button>
+          );
+        })
+      )}
+      <div className="flex items-center justify-between px-1 pt-2">
+        <h2 className="text-base font-semibold">Hotels</h2>
+        {onAddHotel && (
+          <button className="btn-ghost px-3 py-1.5 text-sm" onClick={onAddHotel}>
+            + Hotel
+          </button>
+        )}
+      </div>
+      {hotels.length === 0 ? (
+        <p className="hint px-1">Watch hotel prices for a trip's dates. Open a route and tap "Watch hotels for this trip", or use + Hotel.</p>
+      ) : (
+        hotels.map((h) => {
+          const b = hotelBest.find((x) => x.hotel_watch_id === h.id);
+          return (
+            <button key={h.id} className="card block w-full text-left" onClick={() => onOpenHotel?.(h.id)}>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="truncate text-lg font-semibold">{hotelLabel(h)}</div>
+                  <div className="hint truncate">
+                    {h.name ? `${h.name} · ` : ""}
+                    {stayDates(h)}
+                    {h.booked_at ? " · booked" : !h.active ? " · paused" : ""}
+                  </div>
+                </div>
+                <div className="shrink-0 text-right">
+                  <div className="text-xl font-bold">{b ? hotelPrice(b.total_myr, b.price_total, b.currency) : "–"}</div>
+                  {b && <VerdictBadge verdict={b.verdict} confidence={b.confidence} />}
+                </div>
+              </div>
+              {b && (
+                <div className="hint mt-2 truncate">
+                  Cheapest: {b.hotel_name}
+                  {b.stars ? ` · ${b.stars}★` : ""}
+                  {b.nightly_myr ? ` · ${hotelPrice(b.nightly_myr, b.price_nightly ?? 0, b.currency)} a night` : ""}
+                </div>
+              )}
+              <div className="hint mt-2 flex justify-between">
+                <span>{h.last_status === "ok" || !h.last_error ? `Checked ${ago(h.last_checked_at)}` : <span className="text-amber-700 dark:text-amber-400">{h.last_error}</span>}</span>
+                <span>{h.booked_at ? "Booked" : h.active ? `Next ${until(h.next_check_at)}` : "Paused"}</span>
               </div>
             </button>
           );

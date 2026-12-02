@@ -3,13 +3,15 @@ import { useCallback, useEffect, useState } from "react";
 import { Alerts } from "./components/Alerts";
 import { Connect, NotOwner, SignIn } from "./components/Auth";
 import { Explore } from "./components/Explore";
+import { HotelDetail } from "./components/HotelDetail";
+import { HotelForm } from "./components/HotelForm";
 import { Radar } from "./components/Radar";
 import { Settings } from "./components/Settings";
 import { ErrorBox, Spinner } from "./components/ui";
 import { WatchDetail } from "./components/WatchDetail";
 import { WatchForm } from "./components/WatchForm";
 import { connection, must, supabase } from "./lib/supabase";
-import type { Alert, BestCurrent, CollectorRun, DailyPrice, Preferences, Watch } from "./lib/types";
+import type { Alert, BestCurrent, CollectorRun, DailyPrice, HotelBest, HotelWatch, Preferences, Watch } from "./lib/types";
 
 function useHash(): [string, (h: string) => void] {
   const [hash, setHash] = useState(() => window.location.hash.replace(/^#/, "") || "/");
@@ -28,20 +30,24 @@ interface Data {
   daily: DailyPrice[];
   alerts: Alert[];
   lastRun: CollectorRun | null;
+  hotels: HotelWatch[];
+  hotelBest: HotelBest[];
 }
 
-const EMPTY: Data = { prefs: null, watches: [], best: [], daily: [], alerts: [], lastRun: null };
+const EMPTY: Data = { prefs: null, watches: [], best: [], daily: [], alerts: [], lastRun: null, hotels: [], hotelBest: [] };
 
 async function loadAll(): Promise<Data> {
   const db = supabase();
   const since = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
-  const [prefs, watches, best, daily, alerts, runs] = await Promise.all([
+  const [prefs, watches, best, daily, alerts, runs, hotels, hotelBest] = await Promise.all([
     db.from("preferences").select("*").eq("id", 1).maybeSingle(),
     db.from("watches").select("*").order("created_at"),
     db.from("watch_best_current").select("*"),
     db.from("watch_price_daily").select("*").gte("day_myt", since).order("day_myt"),
     db.from("alerts").select("*").order("created_at", { ascending: false }).limit(50),
     db.from("collector_runs").select("*").order("started_at", { ascending: false }).limit(1),
+    db.from("hotel_watches").select("*").order("checkin"),
+    db.from("hotel_best_current").select("*"),
   ]);
   return {
     prefs: must(prefs) as Preferences | null,
@@ -50,6 +56,8 @@ async function loadAll(): Promise<Data> {
     daily: must(daily) as DailyPrice[],
     alerts: must(alerts) as Alert[],
     lastRun: ((must(runs) as CollectorRun[]) ?? [])[0] ?? null,
+    hotels: must(hotels) as HotelWatch[],
+    hotelBest: must(hotelBest) as HotelBest[],
   };
 }
 
@@ -114,14 +122,54 @@ export default function App() {
   if (owner === null) return <Spinner label="Checking your account" />;
   if (!owner) return <NotOwner onSignOut={signOut} />;
 
-  const parts = hash.split("/").filter(Boolean);
+  const [path, query = ""] = hash.split("?");
+  const parts = path.split("/").filter(Boolean);
+  const hotel = parts[0] === "hotel" ? data.hotels.find((h) => h.id === parts[1]) : undefined;
   const tab = parts[0] ?? "radar";
   const watch = parts[0] === "watch" ? data.watches.find((w) => w.id === parts[1]) : undefined;
   const unread = data.alerts.filter((a) => !a.dismissed_at).length;
 
   let title = "Flight radar";
   let screen: React.ReactNode;
-  if (parts[0] === "new") {
+  if (parts[0] === "hotel" && parts[1] === "new") {
+    title = "Watch hotels";
+    screen = (
+      <HotelForm
+        tripId={new URLSearchParams(query).get("trip") ?? undefined}
+        watches={data.watches}
+        best={data.best}
+        prefs={data.prefs}
+        onCancel={() => history.back()}
+        onSaved={async (id) => { await reload(); go(`/hotel/${id}`); }}
+      />
+    );
+  } else if (hotel && parts[2] === "edit") {
+    title = "Edit hotel watch";
+    screen = (
+      <HotelForm
+        hotel={hotel}
+        watches={data.watches}
+        best={data.best}
+        prefs={data.prefs}
+        onCancel={() => go(`/hotel/${hotel.id}`)}
+        onSaved={async () => { await reload(); go(`/hotel/${hotel.id}`); }}
+      />
+    );
+  } else if (hotel) {
+    title = "Hotel";
+    screen = (
+      <HotelDetail
+        key={hotel.id}
+        hotel={hotel}
+        best={data.hotelBest.find((b) => b.hotel_watch_id === hotel.id)}
+        trip={data.watches.find((w) => w.id === hotel.trip_watch_id)}
+        prefs={data.prefs}
+        onEdit={() => go(`/hotel/${hotel.id}/edit`)}
+        onChanged={reload}
+        onDeleted={async () => { await reload(); go("/"); }}
+      />
+    );
+  } else if (parts[0] === "new") {
     title = "New route";
     screen = <WatchForm prefs={data.prefs} onCancel={() => go("/")} onSaved={async (id) => { await reload(); go(`/watch/${id}`); }} />;
   } else if (watch && parts[2] === "edit") {
@@ -145,6 +193,9 @@ export default function App() {
         onEdit={() => go(`/watch/${watch.id}/edit`)}
         onChanged={reload}
         onDeleted={async () => { await reload(); go("/"); }}
+        hotels={data.hotels.filter((h) => h.trip_watch_id === watch.id)}
+        hotelBest={data.hotelBest}
+        onAddHotel={() => go(`/hotel/new?trip=${watch.id}`)}
       />
     );
   } else if (tab === "explore") {
@@ -166,6 +217,10 @@ export default function App() {
         lastRun={data.lastRun}
         onOpen={(id) => go(`/watch/${id}`)}
         onAdd={() => go("/new")}
+        hotels={data.hotels}
+        hotelBest={data.hotelBest}
+        onOpenHotel={(id) => go(`/hotel/${id}`)}
+        onAddHotel={() => go("/hotel/new")}
       />
     );
   }
@@ -201,7 +256,7 @@ export default function App() {
         )}
         <h1 className="flex-1 text-xl font-bold">{title}</h1>
         {loading && <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-brand-600" />}
-        {tab !== "settings" && tab !== "explore" && parts[0] !== "new" && !parts[2] && (
+        {tab !== "settings" && tab !== "explore" && parts[0] !== "new" && parts[0] !== "hotel" && !parts[2] && (
           <button className="btn-primary px-3 py-1.5 text-sm" onClick={() => go("/new")}>
             + Route
           </button>

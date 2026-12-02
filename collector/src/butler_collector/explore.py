@@ -16,8 +16,8 @@ as "confirmed" only once step 3 found a bookable fare.
 from __future__ import annotations
 
 import logging
-import random
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
 
@@ -163,21 +163,21 @@ def process_explore_requests(
     now: datetime | None = None,
     sleep: Callable[[float], None] = time.sleep,
     max_requests: int = 3,
+    workers: int = 3,
 ) -> int:
-    """Handle pending explore requests. Returns how many were processed."""
+    """Handle pending explore requests. Returns how many were processed.
+
+    Someone is waiting in the app, so up to `workers` searches run side by
+    side (each request still makes only a handful of searches in total).
+    """
     now = now or datetime.now(timezone.utc)
     pending = store.pending_explore_requests(max_requests)
     if not pending:
         return 0
     prefs = store.get_preferences()
     eligible = {a["iata_code"] for a in store.departure_airports(list(prefs.get("departure_countries") or []))}
-    delay = float(prefs.get("request_delay_seconds") or 0)
     today = (now + timedelta(hours=8)).date()
     currency = prefs.get("currency") or "MYR"
-
-    def pause() -> None:
-        if delay > 0:
-            sleep(delay + random.uniform(0, delay / 2))
 
     for req in pending:
         rid = str(req["id"])
@@ -188,25 +188,28 @@ def process_explore_requests(
             store.update_explore_request(rid, {"status": "failed", "error": str(e), "finished_at": now.isoformat()})
             continue
 
-        searches = 0
+        plan = plan_explore(r, int(prefs.get("explore_searches_per_request") or 6))
+        searches = len(plan)
         failures: list[str] = []
         all_rows: list[dict[str, Any]] = []
-        for i, (origin, depart, nights) in enumerate(plan_explore(r, int(prefs.get("explore_searches_per_request") or 6))):
-            if i:
-                pause()
-            searches += 1
+
+        def one(job: tuple[str, date, int | None]) -> tuple[tuple[str, date, int | None], list[dict[str, Any]] | str]:
+            origin, depart, nights = job
             try:
-                found = explorer(origin, depart, nights, r["passengers"], r["region"], prefs)
+                return job, explorer(origin, depart, nights, r["passengers"], r["region"], prefs)
             except SourceError as e:
-                failures.append(str(e))
                 log.warning("Explore %s %s failed: %s", origin, depart, e)
-                continue
-            rows = to_result_rows(rid, origin, depart, nights, found, currency)
-            all_rows.extend(store.insert_explore_results(rows))
+                return job, str(e)
+
+        with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+            for (origin, depart, nights), found in pool.map(one, plan):
+                if isinstance(found, str):
+                    failures.append(found)
+                    continue
+                all_rows.extend(store.insert_explore_results(to_result_rows(rid, origin, depart, nights, found, currency)))
 
         # Confirm the cheapest candidates with a real flight search.
-        for cand in pick_to_confirm(all_rows, r["budget"], int(prefs.get("explore_confirm_top") or 0)):
-            pause()
+        def confirm(cand: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]] | str]:
             q = SearchQuery(
                 origin=cand["origin"], destination=cand["destination_airport"],
                 trip_type="round_trip" if cand.get("return_date") else "one_way",
@@ -216,19 +219,25 @@ def process_explore_requests(
                 checked_bags=int(prefs.get("checked_bags") or 0), currency=currency, max_results=1,
             )
             try:
-                fares = source.search(q)
+                return cand, source.search(q)
             except SourceError as e:
-                store.update_explore_result(cand["id"], {"confirm_error": str(e)[:300]})
-                continue
-            if not fares:
-                store.update_explore_result(cand["id"], {"confirm_error": "No bookable fare found for these dates."})
-                continue
-            saved = store.insert_observations([{**fares[0], "watch_id": None, "run_id": None}])
-            store.update_explore_result(cand["id"], {
-                "confirmed_observation_id": saved[0]["id"] if saved else None,
-                "confirmed_price": fares[0]["price"],
-                "confirmed_at": datetime.now(timezone.utc).isoformat(),
-            })
+                return cand, str(e)
+
+        picks = pick_to_confirm(all_rows, r["budget"], int(prefs.get("explore_confirm_top") or 0))
+        with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+            for cand, fares in pool.map(confirm, picks):
+                if isinstance(fares, str):
+                    store.update_explore_result(cand["id"], {"confirm_error": fares[:300]})
+                    continue
+                if not fares:
+                    store.update_explore_result(cand["id"], {"confirm_error": "No bookable fare found for these dates."})
+                    continue
+                saved = store.insert_observations([{**fares[0], "watch_id": None, "run_id": None}])
+                store.update_explore_result(cand["id"], {
+                    "confirmed_observation_id": saved[0]["id"] if saved else None,
+                    "confirmed_price": fares[0]["price"],
+                    "confirmed_at": datetime.now(timezone.utc).isoformat(),
+                })
 
         destinations = len({x.get("destination_airport") or x["destination_name"] for x in all_rows})
         status = "failed" if searches and len(failures) == searches else "done"

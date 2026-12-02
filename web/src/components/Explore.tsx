@@ -27,7 +27,7 @@ export async function startCollector(): Promise<string> {
   const { data, error } = await supabase().rpc("run_collector_now");
   if (error) return error.message;
   const msg: Record<string, string> = {
-    started: "Search started. Results usually appear in 2 to 5 minutes.",
+    started: "Search started. Results usually appear in about a minute.",
     recently_started: "A search was started a moment ago. Results will appear shortly.",
     missing_token: "Saved. It will run on the next hourly check. Add a GitHub token in Settings to start searches right away.",
     unavailable: "Saved. It will run on the next hourly check.",
@@ -93,10 +93,40 @@ export function Explore({ prefs, onWatched }: { prefs: Preferences | null; onWat
     };
   }, [openId, open?.status, open?.destinations]);
 
-  // While a search is waiting or running, check every 15 seconds.
+  // While a new search runs, show what earlier searches already found for
+  // these dates (same region, last 3 days), so there is something to look at.
+  const [earlier, setEarlier] = useState<ExploreResult[]>([]);
+  useEffect(() => {
+    setEarlier([]);
+    if (!open || !active || !requests) return;
+    const since = Date.now() - 3 * 86400000;
+    const ids = requests
+      .filter((q) => q.id !== open.id && q.status === "done" && Date.parse(q.created_at) > since)
+      .filter((q) => open.region === "anywhere" || q.region === open.region)
+      .map((q) => q.id);
+    if (!ids.length) return;
+    let stop = false;
+    supabase()
+      .from("explore_results")
+      .select("*")
+      .in("request_id", ids)
+      .gte("depart_date", open.depart_from)
+      .lte("depart_date", open.depart_to)
+      .gte("observed_at", new Date(since).toISOString())
+      .then(({ data }) => {
+        if (stop || !data) return;
+        const rows = (data as ExploreResult[]).filter((x) => (open.one_way ? x.return_date === null : x.return_date !== null));
+        setEarlier(rows);
+      });
+    return () => {
+      stop = true;
+    };
+  }, [open?.id, active, requests?.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // While a search is waiting or running, check every 8 seconds.
   useEffect(() => {
     if (!active) return;
-    const t = setInterval(load, 15000);
+    const t = setInterval(load, 8000);
     return () => clearInterval(t);
   }, [active, load]);
 
@@ -150,7 +180,8 @@ export function Explore({ prefs, onWatched }: { prefs: Preferences | null; onWat
     }
   };
 
-  const ranked = rankDestinations(results, open?.budget_myr ?? null);
+  const showingEarlier = !!active && !results.length && earlier.length > 0;
+  const ranked = rankDestinations(showingEarlier ? earlier : results, open?.budget_myr ?? null);
 
   return (
     <div className="space-y-3">
@@ -266,9 +297,10 @@ export function Explore({ prefs, onWatched }: { prefs: Preferences | null; onWat
             {active && (
               <div className="card flex items-center gap-3 text-sm">
                 <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-brand-600" />
-                {open.status === "pending" ? "Waiting for the collector to start…" : "Searching destinations…"}
+                {open.status === "pending" ? "Starting the search…" : "Searching destinations…"} Usually about a minute.
               </div>
             )}
+            {showingEarlier && <p className="hint">Meanwhile, prices your earlier searches found for these dates:</p>}
             {open.status === "failed" && <ErrorBox error={open.error ?? "The search failed."} />}
             {open.status === "done" && !ranked.within.length && (
               <Empty title="Nothing found within budget">
@@ -301,7 +333,7 @@ export function Explore({ prefs, onWatched }: { prefs: Preferences | null; onWat
                       </span>
                     ) : (
                       <span className="chip bg-slate-100 py-0.5 text-xs text-slate-600 ring-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700">
-                        Google quote
+                        {showingEarlier ? "Seen earlier" : "Google quote"}
                       </span>
                     )}
                     {d.best.destination_airport && (

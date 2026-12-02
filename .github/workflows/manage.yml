@@ -18,6 +18,7 @@ on:
           - set-settings
           - list-airports
           - try-search
+          - try-explore
       to:
         description: "Destination airport code (add-watch, try-search), e.g. BKK"
         required: false
@@ -100,5 +101,10 @@ jobs:
               else
                 args+=(--date "$DATES")
               fi
+              butler "${args[@]}" ;;
+            try-explore)
+              # to = region (asia, europe, ...), dates = departure date, nights = trip length (blank with one_way).
+              args=(try-explore --from "$FROM" --date "$DATES" --region "${TO:-anywhere}")
+              if [[ "$ONE_WAY" != "true" && -n "$NIGHTS" ]]; then args+=(--nights "$NIGHTS"); fi
               butler "${args[@]}" ;;
           esac

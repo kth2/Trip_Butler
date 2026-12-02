@@ -9,12 +9,13 @@ exists, this is how you choose airports, travellers and routes.
     butler watch add --to BKK [--from KUL,PEN] [--one-way] [--dates 2027-03-01..2027-03-31] [--nights 4-6]
     butler watch list | pause ID | resume ID | remove ID
     butler try --from KUL --to BKK --date 2027-03-10 [--return 2027-03-15]   one search, nothing stored
+    butler try-explore --from KUL --date 2027-03-10 [--nights 5] [--region asia]   one Explore search, nothing stored
     butler rescore [--days 30]      recompute scores after changing the rules
     butler push-test                send a test notification
     butler health                   runs per day, for the "a week without failing" check
 
 Needs SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in the environment
-(except `try`).
+(except `try` and `try-explore`).
 """
 
 from __future__ import annotations
@@ -313,6 +314,27 @@ def cmd_try(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_try_explore(a: argparse.Namespace) -> int:
+    from butler_collector.explore import REGIONS, fli_explore
+    from butler_collector.sources import SourceError
+
+    region = (a.region or "anywhere").lower()
+    if region not in REGIONS:
+        print(f"Region must be one of: {', '.join(REGIONS)}", file=sys.stderr)
+        return 2
+    try:
+        found = fli_explore(a.origin.upper(), date.fromisoformat(a.date), a.nights, Passengers(a.adults), region, {})
+    except SourceError as e:
+        print(f"Explore failed: {e}", file=sys.stderr)
+        return 1
+    found = sorted((d for d in found if d.get("price") is not None), key=lambda d: float(d["price"]))
+    for d in found[: a.results]:
+        print(f"{float(d['price']):>9.2f} {d.get('currency') or 'MYR'}  {d.get('destination_airport') or '?':<4} "
+              f"{d.get('name')}, {d.get('country') or ''}  {d.get('airline_name') or d.get('airline') or ''}")
+    print(f"{len(found)} destinations with a price.")
+    return 0
+
+
 def cmd_rescore(a: argparse.Namespace) -> int:
     """Recompute scores for recent observations with the current rules."""
     from datetime import timedelta
@@ -421,6 +443,15 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--currency", default="MYR")
     t.add_argument("--results", type=int, default=5)
     t.set_defaults(fn=cmd_try)
+
+    te = sub.add_parser("try-explore", help="Run one Explore search and print it (stores nothing)")
+    te.add_argument("--from", dest="origin", required=True)
+    te.add_argument("--date", required=True)
+    te.add_argument("--nights", type=int, help="Trip length; leave out for one way")
+    te.add_argument("--region", default="anywhere")
+    te.add_argument("--adults", type=int, default=1)
+    te.add_argument("--results", type=int, default=15)
+    te.set_defaults(fn=cmd_try_explore)
 
     rs = sub.add_parser("rescore", help="Recompute scores with the current rules")
     rs.add_argument("--days", type=int, default=30)

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildChart } from "./chart";
+import { normalizeUrl } from "./supabase";
 import { ago, day, money, nightsBetween, tripDates } from "./format";
 import { formFromWatch, rowFromForm, validate } from "./watchForm";
 
@@ -69,5 +70,12 @@ describe("watch form", () => {
   it("one way drops trip length", () => {
     const row = rowFromForm({ ...formFromWatch(), destination: "BKK", trip_type: "one_way", nights_min: "5" });
     expect(row.trip_nights_min).toBeNull();
+  });
+});
+
+describe("supabase url", () => {
+  it("strips suffixes people copy by accident", () => {
+    for (const u of ["https://x.supabase.co", "https://x.supabase.co/", " https://x.supabase.co/rest/v1/ ", "https://x.supabase.co/auth/v1"])
+      expect(normalizeUrl(u)).toBe("https://x.supabase.co");
   });
 });

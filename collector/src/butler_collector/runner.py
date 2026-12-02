@@ -1,0 +1,162 @@
+"""One collector run: check every watch that is due, store what was seen.
+
+The schedule (GitHub Actions, hourly) only wakes the collector. Whether a
+watch is checked is decided by its own next_check_at, which comes from the
+check interval you set, so changing the interval never needs a code change.
+"""
+
+from __future__ import annotations
+
+import logging
+import random
+import time
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Callable
+
+from butler_collector.models import RunStats
+from butler_collector.planner import plan_searches
+from butler_collector.settings import WatchConfigError, resolve_watch
+from butler_collector.sources.base import FlightSource, SourceError
+from butler_collector.store import Store
+
+log = logging.getLogger(__name__)
+
+MYT = timezone(timedelta(hours=8))  # Malaysia time, used for "today" when picking dates
+
+
+def _err(stats: RunStats, watch_id: str | None, message: str, query: str | None = None) -> None:
+    entry: dict[str, Any] = {"watch_id": watch_id, "error": message[:500]}
+    if query:
+        entry["search"] = query
+    stats.errors.append(entry)
+
+
+def run_once(
+    store: Store,
+    source: FlightSource,
+    *,
+    now: datetime | None = None,
+    trigger: str = "manual",
+    max_watches: int = 50,
+    deadline_seconds: float | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+    dry_run: bool = False,
+) -> RunStats | None:
+    """Check due watches. Returns None when nothing was due (no run row is written)."""
+    now = now or datetime.now(timezone.utc)
+    started = time.monotonic()
+    today: date = now.astimezone(MYT).date()
+
+    prefs = store.get_preferences()
+    watches = store.due_watches(now, max_watches)
+    if not watches:
+        log.info("No watches due.")
+        return None
+
+    countries = list(prefs.get("departure_countries") or [])
+    eligible = {a["iata_code"] for a in store.departure_airports(countries)}
+    delay = float(prefs.get("request_delay_seconds") or 0)
+
+    stats = RunStats()
+    run_id = None if dry_run else store.start_run(source.name, trigger)
+    first_request = True
+
+    try:
+        for watch in watches:
+            if deadline_seconds is not None and time.monotonic() - started > deadline_seconds:
+                log.warning("Time budget used up; remaining watches stay due for the next run.")
+                break
+            wid = str(watch["id"])
+            stats.watches_checked += 1
+            try:
+                resolved = resolve_watch(watch, prefs, eligible, today)
+            except WatchConfigError as e:
+                log.warning("Watch %s skipped: %s", wid, e)
+                _err(stats, wid, str(e))
+                interval = int(watch.get("check_interval_hours") or prefs["check_interval_hours"])
+                if not dry_run:
+                    store.update_watch(
+                        wid,
+                        {
+                            "last_checked_at": now.isoformat(),
+                            "next_check_at": (now + timedelta(hours=interval)).isoformat(),
+                            "last_status": "config_error",
+                            "last_error": str(e)[:500],
+                        },
+                    )
+                continue
+
+            queries, next_cursor = plan_searches(resolved)
+            rows: list[dict[str, Any]] = []
+            failed = 0
+            last_error = None
+            for q in queries:
+                if not first_request and delay > 0:
+                    sleep(delay + random.uniform(0, delay / 2))
+                first_request = False
+                stats.searches_attempted += 1
+                try:
+                    found = source.search(q)
+                except SourceError as e:
+                    failed += 1
+                    last_error = str(e)
+                    log.warning("%s failed: %s", q.label(), e)
+                    _err(stats, wid, str(e), q.label())
+                    continue
+                observed_at = datetime.now(timezone.utc).isoformat()
+                for r in found:
+                    r["watch_id"] = wid
+                    r["run_id"] = run_id
+                    r["observed_at"] = observed_at
+                rows.extend(found)
+
+            stats.searches_failed += failed
+            if dry_run:
+                stats.observations_written += len(rows)
+                for r in rows[:10]:
+                    log.info("  %s %s-%s %s %s", r["depart_date"], r["origin"], r["destination"], r["price"], r["currency"])
+                continue
+
+            written = store.insert_observations(rows)
+            stats.observations_written += written
+            if failed == 0:
+                status = "ok"
+            elif failed < len(queries):
+                status = "partial"
+            else:
+                status = "failed"
+            store.update_watch(
+                wid,
+                {
+                    "last_checked_at": now.isoformat(),
+                    "next_check_at": (now + timedelta(hours=resolved.check_interval_hours)).isoformat(),
+                    "search_cursor": next_cursor,
+                    "last_status": status,
+                    "last_error": last_error[:500] if last_error else None,
+                    "consecutive_failures": (int(watch.get("consecutive_failures") or 0) + 1)
+                    if status == "failed"
+                    else 0,
+                },
+            )
+            log.info("Watch %s: %d searches, %d failed, %d fares stored", wid, len(queries), failed, written)
+    except Exception as e:
+        _err(stats, None, f"{type(e).__name__}: {e}")
+        if run_id:
+            store.finish_run(run_id, _run_fields(stats, "failed"))
+        raise
+
+    if run_id:
+        store.finish_run(run_id, _run_fields(stats, stats.status))
+    return stats
+
+
+def _run_fields(stats: RunStats, status: str) -> dict[str, Any]:
+    return {
+        "finished_at": datetime.now(timezone.utc).isoformat(),
+        "status": status,
+        "watches_checked": stats.watches_checked,
+        "searches_attempted": stats.searches_attempted,
+        "searches_failed": stats.searches_failed,
+        "observations_written": stats.observations_written,
+        "errors": stats.errors[:100],
+    }

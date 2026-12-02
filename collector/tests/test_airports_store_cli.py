@@ -1,0 +1,91 @@
+import json
+
+import httpx
+import pytest
+
+from butler_collector.airports import parse_airports
+from butler_collector.cli import PREFERENCE_FIELDS, build_parser, parse_assignments, watch_fields_from_args
+from butler_collector.store import StoreError, SupabaseStore
+
+CSV = """id,ident,type,name,latitude_deg,longitude_deg,elevation_ft,continent,iso_country,iso_region,municipality,scheduled_service,icao_code,iata_code,gps_code,local_code,home_link,wikipedia_link,keywords
+1,WMKK,large_airport,Kuala Lumpur International Airport,2.745,101.709,69,AS,MY,MY-10,Sepang,yes,WMKK,KUL,WMKK,,,,
+2,WMKP,large_airport,Penang International Airport,5.297,100.276,11,AS,MY,MY-07,Penang,yes,WMKP,PEN,WMKP,,,,
+3,WMXX,heliport,Some Heliport,1,1,1,AS,MY,MY-10,X,no,,HHH,,,,,
+4,WMYY,small_airport,No Code Strip,1,1,1,AS,MY,MY-10,X,no,,,,,,,
+5,WSSS,large_airport,Singapore Changi Airport,1.35,103.99,22,AS,SG,SG-04,Singapore,yes,WSSS,SIN,WSSS,,,,
+6,VTBS,large_airport,Suvarnabhumi Airport,13.68,100.74,5,AS,TH,TH-10,Bangkok,yes,VTBS,BKK,VTBS,,,,
+"""
+
+
+def test_parse_airports_filters_by_country_and_type():
+    rows = parse_airports(CSV, ["MY"])
+    assert [r["iata_code"] for r in rows] == ["KUL", "PEN"]
+    assert rows[0]["scheduled_service"] is True
+    assert rows[0]["latitude"] == pytest.approx(2.745)
+    assert [r["iata_code"] for r in parse_airports(CSV, ["MY", "SG"])] == ["KUL", "PEN", "SIN"]
+
+
+def make_store(handler):
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    return SupabaseStore("https://x.supabase.co", "service-key", client=client)
+
+
+def test_store_sends_service_key_and_filters_due_watches():
+    seen = {}
+
+    def handler(request):
+        seen["url"] = str(request.url)
+        seen["auth"] = request.headers["authorization"]
+        return httpx.Response(200, json=[{"id": "w1"}])
+
+    from datetime import datetime, timezone
+
+    rows = make_store(handler).due_watches(datetime(2026, 12, 2, tzinfo=timezone.utc), 10)
+    assert rows == [{"id": "w1"}]
+    assert seen["auth"] == "Bearer service-key"
+    assert "/rest/v1/watches" in seen["url"] and "active=is.true" in seen["url"]
+    assert "next_check_at=lte.2026-12-02T00%3A00%3A00%2B00%3A00" in seen["url"]
+
+
+def test_store_bulk_inserts_observations_and_raises_on_error():
+    bodies = []
+
+    def ok(request):
+        bodies.append(json.loads(request.content))
+        return httpx.Response(201)
+
+    assert make_store(ok).insert_observations([{"price": 1}, {"price": 2}]) == 2
+    assert bodies == [[{"price": 1}, {"price": 2}]]
+    assert make_store(ok).insert_observations([]) == 0
+
+    with pytest.raises(StoreError, match="401"):
+        make_store(lambda r: httpx.Response(401, text="bad key")).get_preferences()
+
+
+def test_settings_assignments_parse_types():
+    out = parse_assignments(
+        ["default_origins=kul, pen", "adults=2", "budget_myr=flexible", "check_interval_hours=6", "flexible_nights_options=4,6"],
+        PREFERENCE_FIELDS,
+    )
+    assert out == {
+        "default_origins": ["KUL", "PEN"], "adults": 2, "budget_myr": None,
+        "check_interval_hours": 6, "flexible_nights_options": [4, 6],
+    }
+    with pytest.raises(SystemExit):
+        parse_assignments(["nope=1"], PREFERENCE_FIELDS)
+    with pytest.raises(SystemExit):
+        parse_assignments(["cabin=luxury"], PREFERENCE_FIELDS)
+
+
+def test_watch_add_only_sets_what_was_given():
+    args = build_parser().parse_args(["watch", "add", "--to", "nrt"])
+    assert watch_fields_from_args(args) == {"destination_type": "airport", "destination": "NRT", "trip_type": "round_trip"}
+    args = build_parser().parse_args(
+        ["watch", "add", "--to", "TPE", "--from", "kul,bki", "--one-way", "--dates", "2027-04-01..2027-04-20",
+         "--adults", "2", "--interval", "6", "--nights", "4-7"]
+    )
+    f = watch_fields_from_args(args)
+    assert f["origins"] == ["KUL", "BKI"] and f["trip_type"] == "one_way"
+    assert (f["depart_from"], f["depart_to"]) == ("2027-04-01", "2027-04-20")
+    assert (f["trip_nights_min"], f["trip_nights_max"]) == (4, 7)
+    assert f["adults"] == 2 and f["check_interval_hours"] == 6

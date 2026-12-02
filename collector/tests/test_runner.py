@@ -1,0 +1,99 @@
+from datetime import datetime, timedelta, timezone
+
+from butler_collector.runner import run_once
+from butler_collector.sources.base import SourceError
+
+NOW = datetime(2026, 12, 2, 4, 0, tzinfo=timezone.utc)
+
+
+class FakeSource:
+    name = "fake"
+
+    def __init__(self, fail_on=()):
+        self.fail_on = set(fail_on)
+        self.queries = []
+
+    def search(self, q):
+        self.queries.append(q)
+        if len(self.queries) in self.fail_on:
+            raise SourceError("blocked")
+        return [
+            {"source": "fake", "origin": q.origin, "destination": q.destination, "price": 100.0 + len(self.queries),
+             "currency": q.currency, "depart_date": q.depart_date.isoformat()}
+        ]
+
+
+def run(store, source, **kw):
+    return run_once(store, source, now=NOW, sleep=lambda s: None, **kw)
+
+
+def test_nothing_due_writes_no_run(store):
+    store.add_watch(destination="BKK", next_check_at=(NOW + timedelta(hours=1)).isoformat())
+    assert run(store, FakeSource()) is None
+    assert store.runs == {}
+
+
+def test_due_watch_is_searched_stored_and_rescheduled_by_its_interval(store):
+    w = store.add_watch(destination="BKK", check_interval_hours=6)
+    stats = run(store, FakeSource(), trigger="schedule")
+    assert stats.status == "ok"
+    assert stats.searches_attempted == 6
+    assert len(store.observations) == 6
+    run_id = next(iter(store.runs))
+    assert all(o["watch_id"] == w["id"] and o["run_id"] == run_id for o in store.observations)
+    saved = store.watches[w["id"]]
+    assert saved["next_check_at"] == (NOW + timedelta(hours=6)).isoformat()
+    assert saved["search_cursor"] == 1
+    assert saved["last_status"] == "ok"
+    run_row = store.runs[run_id]
+    assert run_row["status"] == "ok" and run_row["observations_written"] == 6 and run_row["trigger"] == "schedule"
+
+
+def test_interval_comes_from_preferences_when_watch_has_none(store):
+    store.update_preferences({"check_interval_hours": 24})
+    w = store.add_watch(destination="BKK")
+    run(store, FakeSource())
+    assert store.watches[w["id"]]["next_check_at"] == (NOW + timedelta(hours=24)).isoformat()
+
+
+def test_some_searches_failing_is_partial_and_keeps_the_rest(store):
+    w = store.add_watch(destination="BKK")
+    stats = run(store, FakeSource(fail_on={2, 4}))
+    assert stats.status == "partial"
+    assert len(store.observations) == 4
+    assert store.watches[w["id"]]["last_status"] == "partial"
+    assert store.watches[w["id"]]["consecutive_failures"] == 0
+
+
+def test_all_failing_marks_failed_and_counts_up(store):
+    w = store.add_watch(destination="BKK", consecutive_failures=2)
+    stats = run(store, FakeSource(fail_on=range(1, 100)))
+    assert stats.status == "failed"
+    assert store.watches[w["id"]]["consecutive_failures"] == 3
+    assert next(iter(store.runs.values()))["status"] == "failed"
+
+
+def test_config_error_skips_watch_and_explains(store):
+    store.update_preferences({"default_origins": []})
+    w = store.add_watch(destination="BKK")
+    ok = store.add_watch(destination="NRT", origins=["PEN"])
+    src = FakeSource()
+    stats = run(store, src)
+    assert store.watches[w["id"]]["last_status"] == "config_error"
+    assert "No departure airport" in store.watches[w["id"]]["last_error"]
+    assert store.watches[ok["id"]]["last_status"] == "ok"
+    assert {q.origin for q in src.queries} == {"PEN"}
+    assert stats.status == "partial"
+
+
+def test_paused_watch_is_ignored(store):
+    store.add_watch(destination="BKK", active=False)
+    assert run(store, FakeSource()) is None
+
+
+def test_dry_run_stores_nothing(store):
+    w = store.add_watch(destination="BKK")
+    stats = run(store, FakeSource(), dry_run=True)
+    assert stats.observations_written == 6
+    assert store.observations == [] and store.runs == {}
+    assert store.watches[w["id"]]["last_status"] is None

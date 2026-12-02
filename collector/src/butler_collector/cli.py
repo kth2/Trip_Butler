@@ -1,0 +1,373 @@
+"""Command line for the collector. Until the app's settings screen (phase 2)
+exists, this is how you choose airports, travellers and routes.
+
+    butler run                      check watches that are due (used by the schedule)
+    butler sync-airports            refresh departure airports from OurAirports
+    butler airports                 list airports you can depart from
+    butler settings show
+    butler settings set default_origins=KUL,PEN adults=2 check_interval_hours=6
+    butler watch add --to BKK [--from KUL,PEN] [--one-way] [--dates 2027-03-01..2027-03-31] [--nights 4-6]
+    butler watch list | pause ID | resume ID | remove ID
+    butler try --from KUL --to BKK --date 2027-03-10 [--return 2027-03-15]   one search, nothing stored
+    butler health                   runs per day, for the "a week without failing" check
+
+Needs SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in the environment
+(except `try`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+from datetime import date, datetime, timezone
+from typing import Any, Callable
+
+from butler_collector.models import BAGGAGE, CABINS, MAX_STOPS, Passengers, SearchQuery
+
+# --- value parsers for settings and watch fields ----------------------------
+
+
+def _codes(v: str) -> list[str]:
+    return [c.strip().upper() for c in v.split(",") if c.strip()]
+
+
+def _int_list(v: str) -> list[int]:
+    return [int(x) for x in v.split(",") if x.strip()]
+
+
+def _nullable(fn: Callable[[str], Any]) -> Callable[[str], Any]:
+    def parse(v: str) -> Any:
+        return None if v.strip().lower() in ("", "null", "none", "flexible", "default") else fn(v)
+
+    return parse
+
+
+def _choice(options: tuple[str, ...]) -> Callable[[str], str]:
+    def parse(v: str) -> str:
+        if v not in options:
+            raise ValueError(f"must be one of {', '.join(options)}")
+        return v
+
+    return parse
+
+
+PREFERENCE_FIELDS: dict[str, Callable[[str], Any]] = {
+    "default_origins": _codes,
+    "departure_countries": _codes,
+    "adults": int,
+    "children": int,
+    "infants_in_seat": int,
+    "infants_on_lap": int,
+    "budget_myr": _nullable(float),
+    "trip_nights_min": _nullable(int),
+    "trip_nights_max": _nullable(int),
+    "flexible_nights_options": _int_list,
+    "window_start_days": int,
+    "window_end_days": int,
+    "cabin": _choice(CABINS),
+    "max_stops": _choice(MAX_STOPS),
+    "baggage": _choice(BAGGAGE),
+    "checked_bags": int,
+    "check_interval_hours": int,
+    "searches_per_check": int,
+    "results_per_search": int,
+    "request_delay_seconds": float,
+    "currency": lambda v: v.strip().upper(),
+    "score_weights": json.loads,
+}
+
+
+def parse_assignments(pairs: list[str], fields: dict[str, Callable[[str], Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for pair in pairs:
+        if "=" not in pair:
+            raise SystemExit(f"Expected key=value, got '{pair}'")
+        key, value = pair.split("=", 1)
+        key = key.strip()
+        if key not in fields:
+            raise SystemExit(f"Unknown setting '{key}'. Known: {', '.join(sorted(fields))}")
+        try:
+            out[key] = fields[key](value)
+        except ValueError as e:
+            raise SystemExit(f"Bad value for {key}: {e}")
+    return out
+
+
+def parse_range(v: str | None, conv: Callable[[str], Any], sep: str) -> tuple[Any, Any]:
+    if not v:
+        return None, None
+    if sep in v:
+        a, b = v.split(sep, 1)
+        return conv(a), conv(b)
+    x = conv(v)
+    return x, x
+
+
+def watch_fields_from_args(a: argparse.Namespace) -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        "destination_type": "airport",
+        "destination": a.to.strip().upper(),
+        "trip_type": "one_way" if a.one_way else "round_trip",
+    }
+    if a.name:
+        fields["name"] = a.name
+    if a.origins:
+        fields["origins"] = _codes(a.origins)
+    d1, d2 = parse_range(a.dates, date.fromisoformat, "..")
+    if d1:
+        fields["depart_from"], fields["depart_to"] = d1.isoformat(), d2.isoformat()
+    n1, n2 = parse_range(a.nights, int, "-")
+    if n1 is not None:
+        fields["trip_nights_min"], fields["trip_nights_max"] = n1, n2
+    for key in ("adults", "children", "infants_in_seat", "infants_on_lap", "checked_bags"):
+        if getattr(a, key) is not None:
+            fields[key] = getattr(a, key)
+    if a.interval is not None:
+        fields["check_interval_hours"] = a.interval
+    if a.cabin:
+        fields["cabin"] = a.cabin
+    if a.max_stops:
+        fields["max_stops"] = a.max_stops
+    if a.baggage:
+        fields["baggage"] = a.baggage
+    if a.budget is not None:
+        fields["budget_myr"] = a.budget
+    return fields
+
+
+# --- commands ----------------------------------------------------------------
+
+
+def _store():
+    from butler_collector.store import SupabaseStore
+
+    return SupabaseStore.from_env()
+
+
+def _print(obj: Any) -> None:
+    print(json.dumps(obj, indent=2, default=str, ensure_ascii=False))
+
+
+def cmd_run(a: argparse.Namespace) -> int:
+    from butler_collector.runner import run_once
+    from butler_collector.sources import FliSource
+
+    stats = run_once(
+        _store(),
+        FliSource(),
+        trigger=a.trigger,
+        max_watches=a.max_watches,
+        deadline_seconds=a.max_minutes * 60 if a.max_minutes else None,
+        dry_run=a.dry_run,
+    )
+    if stats is None:
+        return 0
+    _print(
+        {
+            "status": stats.status,
+            "watches_checked": stats.watches_checked,
+            "searches": stats.searches_attempted,
+            "failed": stats.searches_failed,
+            "observations": stats.observations_written,
+            "errors": stats.errors[:10],
+        }
+    )
+    return 1 if stats.status == "failed" else 0
+
+
+def cmd_sync_airports(a: argparse.Namespace) -> int:
+    from butler_collector.airports import fetch_airports_csv, parse_airports
+
+    store = _store()
+    countries = a.countries and _codes(a.countries) or store.get_preferences()["departure_countries"]
+    rows = parse_airports(fetch_airports_csv(), countries)
+    n = store.upsert_airports(rows)
+    scheduled = sum(1 for r in rows if r["scheduled_service"])
+    print(f"Synced {n} airports for {', '.join(countries)} ({scheduled} with scheduled flights).")
+    return 0
+
+
+def cmd_airports(a: argparse.Namespace) -> int:
+    store = _store()
+    prefs = store.get_preferences()
+    for ap in store.departure_airports(prefs["departure_countries"]):
+        print(f"{ap['iata_code']}  {ap['country_code']}  {ap['name']} ({ap.get('municipality') or ''})")
+    return 0
+
+
+def cmd_settings(a: argparse.Namespace) -> int:
+    store = _store()
+    if a.action == "show":
+        _print(store.get_preferences())
+        return 0
+    fields = parse_assignments(a.pairs, PREFERENCE_FIELDS)
+    if "default_origins" in fields:
+        prefs = store.get_preferences()
+        countries = fields.get("departure_countries") or prefs["departure_countries"]
+        known = {x["iata_code"] for x in store.departure_airports(countries)}
+        bad = [c for c in fields["default_origins"] if c not in known]
+        if bad:
+            raise SystemExit(
+                f"{', '.join(bad)} not in your departure airports. Run `butler airports` to see choices."
+            )
+    _print(store.update_preferences(fields))
+    return 0
+
+
+def cmd_watch(a: argparse.Namespace) -> int:
+    store = _store()
+    if a.action == "add":
+        fields = watch_fields_from_args(a)
+        _print(store.create_watch(fields))
+        return 0
+    if a.action == "list":
+        for w in store.list_watches():
+            origins = ",".join(w.get("origins") or []) or "(default)"
+            state = "active" if w["active"] else "paused"
+            print(
+                f"{w['id']}  {state:6}  {origins}->{w.get('destination')}  {w['trip_type']}  "
+                f"next {w['next_check_at']}  last {w.get('last_status') or '-'}  {w.get('name') or ''}"
+            )
+        return 0
+    if a.action in ("pause", "resume"):
+        fields: dict[str, Any] = {"active": a.action == "resume"}
+        if a.action == "resume":
+            fields["next_check_at"] = datetime.now(timezone.utc).isoformat()
+        store.update_watch(a.id, fields)
+        print(f"Watch {a.id} {a.action}d.")
+        return 0
+    if a.action == "remove":
+        store.delete_watch(a.id)
+        print(f"Watch {a.id} removed. Its stored prices are kept.")
+        return 0
+    return 2
+
+
+def cmd_try(a: argparse.Namespace) -> int:
+    from butler_collector.sources import FliSource, SourceError
+
+    q = SearchQuery(
+        origin=a.origin.upper(),
+        destination=a.to.upper(),
+        trip_type="round_trip" if a.return_date else "one_way",
+        depart_date=date.fromisoformat(a.date),
+        return_date=date.fromisoformat(a.return_date) if a.return_date else None,
+        passengers=Passengers(a.adults, a.children, 0, 0),
+        cabin=a.cabin or "economy",
+        max_stops=a.max_stops or "any",
+        baggage="carry_on",
+        checked_bags=0,
+        currency=a.currency,
+        max_results=a.results,
+    )
+    try:
+        rows = FliSource().search(q)
+    except SourceError as e:
+        print(f"Search failed: {e}", file=sys.stderr)
+        return 1
+    for r in rows:
+        print(
+            f"{r['rank_in_search']}. {r['price']:>9.2f} {r['currency']}  {','.join(r['airlines'])}  "
+            f"{r['stops']} stop(s)  {r['duration_minutes']} min  departs {r['depart_time']}"
+        )
+    if rows:
+        print(f"Verify: {rows[0]['verify_url']}")
+    else:
+        print("No fares returned.")
+    return 0
+
+
+def cmd_health(a: argparse.Namespace) -> int:
+    rows = _store().daily_health(a.days)
+    for r in rows:
+        print(
+            f"{r['day_myt']}  runs {r['runs']:>3}  ok {r['ok_runs']:>3}  partial {r['partial_runs']:>3}  "
+            f"failed {r['failed_runs']:>3}  searches {r['searches'] or 0:>4}  fares {r['observations'] or 0:>5}"
+        )
+    return 0
+
+
+def _add_watch_options(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--to", required=True, help="Destination airport code, e.g. BKK")
+    p.add_argument("--from", dest="origins", help="Departure airports, comma separated. Default: your settings")
+    p.add_argument("--one-way", action="store_true")
+    p.add_argument("--dates", help="Departure window YYYY-MM-DD..YYYY-MM-DD. Default: rolling window from settings")
+    p.add_argument("--nights", help="Trip length, e.g. 5 or 4-7. Default: settings")
+    p.add_argument("--adults", type=int)
+    p.add_argument("--children", type=int)
+    p.add_argument("--infants-in-seat", dest="infants_in_seat", type=int)
+    p.add_argument("--infants-on-lap", dest="infants_on_lap", type=int)
+    p.add_argument("--cabin", choices=CABINS)
+    p.add_argument("--max-stops", dest="max_stops", choices=MAX_STOPS)
+    p.add_argument("--baggage", choices=BAGGAGE)
+    p.add_argument("--checked-bags", dest="checked_bags", type=int)
+    p.add_argument("--interval", type=int, help="Check interval in hours (6 or more)")
+    p.add_argument("--budget", type=float, help="Budget in MYR for this watch")
+    p.add_argument("--name")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="butler", description="Trip Butler flight collector")
+    p.add_argument("-v", "--verbose", action="store_true")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    r = sub.add_parser("run", help="Check watches that are due")
+    r.add_argument("--trigger", default="manual")
+    r.add_argument("--max-watches", type=int, default=50)
+    r.add_argument("--max-minutes", type=float, default=None)
+    r.add_argument("--dry-run", action="store_true", help="Search but store nothing")
+    r.set_defaults(fn=cmd_run)
+
+    s = sub.add_parser("sync-airports", help="Refresh departure airports from OurAirports")
+    s.add_argument("--countries", help="Override, e.g. MY,SG. Default: preferences.departure_countries")
+    s.set_defaults(fn=cmd_sync_airports)
+
+    sub.add_parser("airports", help="List departure airports").set_defaults(fn=cmd_airports)
+
+    st = sub.add_parser("settings", help="Show or change your default settings")
+    st.add_argument("action", choices=["show", "set"])
+    st.add_argument("pairs", nargs="*", help="key=value pairs for `set`")
+    st.set_defaults(fn=cmd_settings)
+
+    w = sub.add_parser("watch", help="Manage watched routes")
+    wsub = w.add_subparsers(dest="action", required=True)
+    _add_watch_options(wsub.add_parser("add"))
+    wsub.add_parser("list")
+    for action in ("pause", "resume", "remove"):
+        wsub.add_parser(action).add_argument("id")
+    w.set_defaults(fn=cmd_watch)
+
+    t = sub.add_parser("try", help="Run one search and print it (stores nothing)")
+    t.add_argument("--from", dest="origin", required=True)
+    t.add_argument("--to", required=True)
+    t.add_argument("--date", required=True)
+    t.add_argument("--return", dest="return_date")
+    t.add_argument("--adults", type=int, default=1)
+    t.add_argument("--children", type=int, default=0)
+    t.add_argument("--cabin", choices=CABINS)
+    t.add_argument("--max-stops", dest="max_stops", choices=MAX_STOPS)
+    t.add_argument("--currency", default="MYR")
+    t.add_argument("--results", type=int, default=5)
+    t.set_defaults(fn=cmd_try)
+
+    h = sub.add_parser("health", help="Runs per day")
+    h.add_argument("--days", type=int, default=14)
+    h.set_defaults(fn=cmd_health)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+    from butler_collector.store import StoreError
+
+    try:
+        return int(args.fn(args) or 0)
+    except StoreError as e:
+        print(f"Database error: {e}", file=sys.stderr)
+        return 1

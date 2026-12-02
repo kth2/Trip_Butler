@@ -128,3 +128,11 @@ def test_watch_add_only_sets_what_was_given():
 ])
 def test_project_url_is_normalized(raw):
     assert normalize_url(raw) == "https://x.supabase.co"
+
+
+def test_bulk_insert_rows_get_the_same_keys():
+    from butler_collector.store import uniform_rows
+
+    got = uniform_rows([{"price": 1, "seller_name": "AirAsia"}, {"price": 2}])
+    assert got == [{"price": 1, "seller_name": "AirAsia"}, {"price": 2, "seller_name": None}]
+    assert uniform_rows({"a": 1}) == {"a": 1}

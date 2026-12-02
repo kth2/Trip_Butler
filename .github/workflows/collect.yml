@@ -52,14 +52,29 @@ jobs:
         if: steps.secrets.outputs.ready == 'true'
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: collector/pyproject.toml
-      - name: Apply any new database changes
-        if: steps.secrets.outputs.ready == 'true' && env.SUPABASE_DB_URL != ''
-        run: scripts/migrate.sh
+      # A ready-made environment, so a run started from the app gets to the
+      # searching part in seconds instead of installing everything again.
+      - uses: actions/cache@v4
+        if: steps.secrets.outputs.ready == 'true'
+        id: venv
+        with:
+          path: ~/venv
+          key: venv-${{ runner.os }}-py312-${{ hashFiles('collector/pyproject.toml') }}
       - name: Install collector
         if: steps.secrets.outputs.ready == 'true'
-        run: pip install ./collector
+        run: |
+          if [ "${{ steps.venv.outputs.cache-hit }}" != "true" ]; then
+            python -m venv ~/venv
+            ~/venv/bin/pip install -q ./collector
+          else
+            ~/venv/bin/pip install -q --no-deps --force-reinstall ./collector
+          fi
+          echo "$HOME/venv/bin" >> "$GITHUB_PATH"
+      # Skipped for runs started from the app; "Set up or update" and the
+      # hourly runs apply database changes.
+      - name: Apply any new database changes
+        if: steps.secrets.outputs.ready == 'true' && env.SUPABASE_DB_URL != '' && !startsWith(env.TRIGGER, 'dispatch:app')
+        run: scripts/migrate.sh
       - name: Run collector
         if: steps.secrets.outputs.ready == 'true'
         run: |

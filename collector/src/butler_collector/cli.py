@@ -163,13 +163,20 @@ def _source():
     return FallbackSource(FliSource(), SerpApiSource(key) if key else None)
 
 
+def explore(store: Any, source: Any) -> None:
+    from butler_collector.explore import process_explore_requests
+
+    try:
+        process_explore_requests(store, source)
+    except Exception as e:  # never let explore problems stop price collection
+        logging.getLogger(__name__).exception("Explore requests failed: %s", e)
+
+
 def cmd_run(a: argparse.Namespace) -> int:
     from butler_collector.push import WebPusher, ensure_keys
     from butler_collector.runner import run_once
 
     import os
-
-    from butler_collector.explore import process_explore_requests
 
     store = _store()
     source = _source()
@@ -178,10 +185,7 @@ def cmd_run(a: argparse.Namespace) -> int:
         repo = os.environ.get("GITHUB_REPOSITORY")
         if repo:  # lets the app's "Check now" button start this workflow
             store.set_config("github_repo", repo, secret=False)
-        try:
-            process_explore_requests(store, source)
-        except Exception as e:  # never let explore problems stop price collection
-            logging.getLogger(__name__).exception("Explore requests failed: %s", e)
+        explore(store, source)
     stats = run_once(
         store,
         source,
@@ -191,6 +195,8 @@ def cmd_run(a: argparse.Namespace) -> int:
         deadline_seconds=a.max_minutes * 60 if a.max_minutes else None,
         dry_run=a.dry_run,
     )
+    if not a.dry_run:
+        explore(store, source)  # anything asked for while this run was busy
     if stats is None:
         return 0
     _print(

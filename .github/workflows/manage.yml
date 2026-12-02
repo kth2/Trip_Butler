@@ -1,0 +1,104 @@
+name: Manage watches and settings
+
+# Until the app's settings screen exists (phase 2), run this from the
+# GitHub app on your phone: Actions > Manage watches and settings > Run workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: What to do
+        type: choice
+        options:
+          - list-watches
+          - add-watch
+          - pause-watch
+          - resume-watch
+          - remove-watch
+          - show-settings
+          - set-settings
+          - list-airports
+          - try-search
+      to:
+        description: "Destination airport code (add-watch, try-search), e.g. BKK"
+        required: false
+      from:
+        description: "Departure airport(s), comma separated. Blank = your default (add-watch). Required for try-search"
+        required: false
+      dates:
+        description: "add-watch: window YYYY-MM-DD..YYYY-MM-DD (blank = rolling). try-search: YYYY-MM-DD or YYYY-MM-DD..YYYY-MM-DD for a return"
+        required: false
+      nights:
+        description: "Trip length, e.g. 5 or 4-7 (blank = your default)"
+        required: false
+      one_way:
+        description: "One way"
+        type: boolean
+        default: false
+      watch_id:
+        description: "Watch id (pause / resume / remove)"
+        required: false
+      settings:
+        description: "set-settings: space separated key=value, e.g. default_origins=KUL,PEN adults=2 check_interval_hours=6"
+        required: false
+      extra:
+        description: "Extra add-watch options, e.g. --adults 2 --interval 6 --budget 2500 --name Tokyo"
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  manage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      ACTION: ${{ inputs.action }}
+      TO: ${{ inputs.to }}
+      FROM: ${{ inputs.from }}
+      DATES: ${{ inputs.dates }}
+      NIGHTS: ${{ inputs.nights }}
+      ONE_WAY: ${{ inputs.one_way }}
+      WATCH_ID: ${{ inputs.watch_id }}
+      SETTINGS: ${{ inputs.settings }}
+      EXTRA: ${{ inputs.extra }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: collector/pyproject.toml
+      - run: pip install ./collector
+      - name: Run
+        run: |
+          set -euo pipefail
+          case "$ACTION" in
+            list-watches)  butler watch list ;;
+            add-watch)
+              args=(watch add --to "$TO")
+              [ -n "$FROM" ] && args+=(--from "$FROM")
+              [ -n "$DATES" ] && args+=(--dates "$DATES")
+              [ -n "$NIGHTS" ] && args+=(--nights "$NIGHTS")
+              [ "$ONE_WAY" = "true" ] && args+=(--one-way)
+              # Split EXTRA into words without letting the shell evaluate it.
+              read -r -a extra <<< "$EXTRA"
+              butler "${args[@]}" "${extra[@]}" ;;
+            pause-watch)   butler watch pause "$WATCH_ID" ;;
+            resume-watch)  butler watch resume "$WATCH_ID" ;;
+            remove-watch)  butler watch remove "$WATCH_ID" ;;
+            show-settings) butler settings show ;;
+            set-settings)
+              read -r -a pairs <<< "$SETTINGS"
+              butler settings set "${pairs[@]}" ;;
+            list-airports) butler airports ;;
+            try-search)
+              args=(try --from "$FROM" --to "$TO")
+              if [[ "$DATES" == *..* ]]; then
+                args+=(--date "${DATES%%..*}" --return "${DATES##*..}")
+              else
+                args+=(--date "$DATES")
+              fi
+              butler "${args[@]}" ;;
+          esac

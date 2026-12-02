@@ -1,0 +1,58 @@
+name: Collect flight prices
+
+# Wakes up every hour. Each watch is only searched when its own check
+# interval (6 / 12 / 24 h, set in your settings) says it is due, so the
+# schedule here never needs changing.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Search but store nothing"
+        type: boolean
+        default: false
+
+concurrency:
+  group: collector
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
+      TRIGGER: ${{ github.event_name }}
+    steps:
+      - name: Check secrets
+        id: secrets
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            echo "::notice::Add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY repository secrets to start collecting. See README."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.secrets.outputs.ready == 'true'
+      - uses: actions/setup-python@v5
+        if: steps.secrets.outputs.ready == 'true'
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: collector/pyproject.toml
+      - name: Install collector
+        if: steps.secrets.outputs.ready == 'true'
+        run: pip install ./collector
+      - name: Run collector
+        if: steps.secrets.outputs.ready == 'true'
+        run: |
+          args=(run --trigger "$TRIGGER" --max-minutes 40)
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          butler "${args[@]}"

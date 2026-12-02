@@ -1,0 +1,2 @@
+# Minimal Supabase CLI config so `supabase link` / `supabase db push` find the migrations.
+project_id = "trip-butler"

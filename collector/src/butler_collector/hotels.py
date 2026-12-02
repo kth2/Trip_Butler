@@ -56,9 +56,11 @@ def _text(node: Any) -> str:
     return re.sub(r"\s+", " ", node.text(separator=" | ") if node is not None else "").strip()
 
 
-def search_url(city: str, checkin: date, checkout: date, adults: int) -> str:
-    q = f"hotels in {city} from {checkin.isoformat()} to {checkout.isoformat()} for {adults} adult{'s' if adults != 1 else ''}"
-    return f"{GOOGLE}/travel/search?q={quote(q)}&hl=en&gl=MY&curr=MYR"
+def search_url(city: str, checkin: date, checkout: date, adults: int, attempt: int = 0) -> str:
+    q = f"hotels in {city} from {checkin.isoformat()} to {checkout.isoformat()} for {adults} adults"
+    # Retries vary the region hint: Google sometimes serves an empty shell page.
+    gl = ["MY", "SG", "US", "GB", "MY"][attempt % 5]
+    return f"{GOOGLE}/travel/search?q={quote(q)}&hl=en&gl={gl}&curr=MYR"
 
 
 def parse_search(html: str, checkin: date, checkout: date) -> list[dict[str, Any]]:
@@ -147,10 +149,10 @@ def parse_sellers(html: str) -> list[dict[str, Any]]:
             continue
         amounts = [parse_money(m.group(0)) for m in _MONEY.finditer(_text(row))]
         amounts = [x for x in amounts if x]
-        if not amounts:
-            continue
+        if len(amounts) < 2:
+            continue  # a lone price can't be told apart from a nightly one
         seen.add(name)
-        total, cur = amounts[-1]  # the stay total is the last price in a row
+        total, cur = max(amounts)  # nightly and total are listed; the stay total is the largest
         txt = _text(row)
         out.append({
             "name": name,
@@ -182,8 +184,21 @@ class GoogleHotelsSource:
             raise SourceError(f"Google Hotels answered {r.status_code}")
         return r.text
 
-    def search(self, city: str, checkin: date, checkout: date, adults: int) -> list[dict[str, Any]]:
-        return parse_search(self._get(search_url(city, checkin, checkout, adults)), checkin, checkout)
+    def search(self, city: str, checkin: date, checkout: date, adults: int, tries: int = 5) -> list[dict[str, Any]]:
+        """Google sometimes answers with a page without results (an empty shell);
+        asking again a few seconds later usually works."""
+        for attempt in range(tries):
+            html = self._get(search_url(city, checkin, checkout, adults, attempt))
+            try:
+                return parse_search(html, checkin, checkout)
+            except SourceError:
+                title = re.search(r"<title>(.*?)</title>", html, re.S)
+                log.info("Hotel page without results (attempt %d, %d bytes, title %r)", attempt + 1, len(html),
+                         title.group(1)[:80] if title else None)
+                if attempt + 1 == tries:
+                    raise
+                time.sleep(2 + 2 * attempt)
+        raise SourceError("unreachable")
 
     def sellers(self, page_url: str) -> list[dict[str, Any]]:
         return parse_sellers(self._get(page_url))
@@ -203,7 +218,10 @@ def myr_rate(store: Any, currency: str, today: date, fetch: Callable[[str], Any]
         if fetch is None:
             import httpx
 
-            data = httpx.get(f"https://api.frankfurter.app/latest?from={currency}&to=MYR", timeout=20).json()
+            resp = httpx.get("https://api.frankfurter.dev/v1/latest", params={"base": currency, "symbols": "MYR"},
+                             timeout=20, follow_redirects=True)
+            resp.raise_for_status()
+            data = resp.json()
         else:
             data = fetch(currency)
         rate = float(data["rates"]["MYR"])
@@ -360,7 +378,9 @@ def run_hotels(
             except SourceError as e:
                 sold = []
                 log.info("Hotel sellers lookup failed: %s", e)
-            sold = [x for x in sold if x["price"] >= 0.5 * best["price_total"]]  # drop placeholder prices
+            # Google's headline is the cheapest full price; a seller far below it is a
+            # partial (no taxes, or nightly) figure, so it is not offered as "cheapest".
+            sold = [x for x in sold if x["price"] >= 0.8 * best["price_total"]]
             if sold:
                 best.update({"seller_name": sold[0]["name"], "seller_price": sold[0]["price"],
                              "seller_url": sold[0]["url"], "sellers": sold[:6]})

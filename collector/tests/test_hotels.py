@@ -80,7 +80,18 @@ def test_parse_sellers():
     assert got[0]["is_hotel"] and got[0]["price"] == 292 and got[0]["url"].startswith("https://www.google.com/travel/lodging/clk")
 
 
-def test_search_url():
+def test_search_url_and_retries():
+    from butler_collector.hotels import GoogleHotelsSource
+
+    pages = ["<html><title>x</title></html>", PAGE]
+    src = GoogleHotelsSource(fetch=lambda url: pages.pop(0))
+    import butler_collector.hotels as h
+    h.time.sleep, real = (lambda s: None), h.time.sleep
+    try:
+        assert len(src.search("Bangkok", CI, CO, 2)) == 3
+    finally:
+        h.time.sleep = real
+    assert "gl=SG" in search_url("X", CI, CO, 1, attempt=1) and "for%201%20adults" in search_url("X", CI, CO, 1)
     assert "hotels%20in%20Kuala%20Lumpur%20from%202027-01-12%20to%202027-01-16%20for%202%20adults" in search_url("Kuala Lumpur", CI, CO, 2)
 
 

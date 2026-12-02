@@ -68,6 +68,16 @@ def normalize_url(url: str) -> str:
     return u.rstrip("/")
 
 
+def uniform_rows(rows: Any) -> Any:
+    """PostgREST bulk inserts need every row to have the same keys; fill gaps with None."""
+    if not isinstance(rows, list) or len(rows) < 2 or not all(isinstance(r, dict) for r in rows):
+        return rows
+    keys: list[str] = []
+    for r in rows:
+        keys.extend(k for k in r if k not in keys)
+    return [{k: r.get(k) for k in keys} for r in rows]
+
+
 def _in(values: Iterable[str]) -> str:
     return "in.(" + ",".join(f'"{v}"' for v in values) + ")"
 
@@ -99,6 +109,8 @@ class SupabaseStore:
         headers = dict(self._headers)
         if prefer:
             headers["Prefer"] = prefer
+        if method == "POST":
+            json = uniform_rows(json)
         resp = self._client.request(
             method, f"{self._base}/{table}", params=params, json=json, headers=headers
         )

@@ -303,18 +303,27 @@ def cmd_try(a: argparse.Namespace) -> int:
         currency=a.currency,
         max_results=a.results,
     )
+    source = FliSource()
     try:
-        rows = FliSource().search(q)
+        rows = source.search(q)
     except SourceError as e:
         print(f"Search failed: {e}", file=sys.stderr)
         return 1
     for r in rows:
         print(
-            f"{r['rank_in_search']}. {r['price']:>9.2f} {r['currency']}  {','.join(r['airlines'])}  "
+            f"{r['rank_in_search']}. {r['price']:>9.2f} {r['currency']}  {', '.join(r.get('airline_names') or r['airlines'])}  "
             f"{r['stops']} stop(s)  {r['duration_minutes']} min  departs {r['depart_time']}"
         )
     if rows:
         print(f"Verify: {rows[0]['verify_url']}")
+        print(f"All sellers: {rows[0].get('booking_url')}")
+        try:
+            sold = source.sellers(rows[0])
+        except SourceError as e:
+            sold = None
+            print(f"Sellers lookup failed: {e}")
+        for x in (sold or {}).get("sellers", []):
+            print(f"   {x['price']:>9.2f} {x['currency'] or ''}  {x['name']}{' (airline)' if x['is_airline'] else ''}  {x['url']}")
     else:
         print("No fares returned.")
     return 0

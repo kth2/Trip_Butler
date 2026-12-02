@@ -9,7 +9,7 @@ that recoverable.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Callable
 
 from butler_collector.models import SearchQuery
 from butler_collector.sources.base import SourceError, base_observation
@@ -114,8 +114,22 @@ def build_filters(q: SearchQuery):
     )
 
 
-def to_observations(q: SearchQuery, results: list[Any] | None, url: str) -> list[dict[str, Any]]:
-    """Convert fli results (FlightResult, or (outbound, return) tuples) to rows."""
+def _airline_name(obj: Any) -> str | None:
+    value = getattr(obj, "value", None)
+    return value if isinstance(value, str) and value else _code(obj)
+
+
+def to_observations(
+    q: SearchQuery,
+    results: list[Any] | None,
+    url: str,
+    booking_url: Callable[[Any], str | None] | None = None,
+) -> list[dict[str, Any]]:
+    """Convert fli results (FlightResult, or (outbound, return) tuples) to rows.
+
+    Each row keeps the fli result under "_ref" so the cheapest one's sellers
+    can be looked up afterwards; strip_private() removes it before storing.
+    """
     rows: list[dict[str, Any]] = []
     for item in results or []:
         legs_out = item[0] if isinstance(item, tuple) else item
@@ -127,10 +141,18 @@ def to_observations(q: SearchQuery, results: list[Any] | None, url: str) -> list
         out_legs = list(legs_out.legs or [])
         back_legs = list(legs_back.legs or []) if legs_back is not None else []
         airlines: list[str] = []
+        names: list[str] = []
         for leg in out_legs + back_legs:
             code = _code(leg.airline)
             if code and code not in airlines:
                 airlines.append(code)
+                names.append(_airline_name(leg.airline) or code)
+        page = None
+        if booking_url is not None:
+            try:
+                page = booking_url(item)
+            except Exception:  # a missing link must never lose a price
+                page = None
         row = base_observation("fli", q)
         row.update(
             {
@@ -141,6 +163,8 @@ def to_observations(q: SearchQuery, results: list[Any] | None, url: str) -> list
                 "duration_minutes": legs_out.duration
                 + (legs_back.duration if legs_back is not None else 0),
                 "airlines": airlines,
+                "airline_names": names,
+                "booking_url": page if page and "/booking?" in page else None,
                 "flight_numbers": [
                     f"{_code(leg.airline)}{leg.flight_number}" for leg in out_legs + back_legs
                 ],
@@ -155,6 +179,7 @@ def to_observations(q: SearchQuery, results: list[Any] | None, url: str) -> list
                     "outbound": legs_out.model_dump(mode="json"),
                     "return": legs_back.model_dump(mode="json") if legs_back is not None else None,
                 },
+                "_ref": item,
             }
         )
         rows.append(row)
@@ -172,23 +197,87 @@ class FliSource:
         self._client = client
         self._top_n = top_n
 
-    def _search_client(self):
-        if self._client is None:
-            from fli.search import SearchFlights
-
-            self._client = SearchFlights()
-        return self._client
-
     def search(self, query: SearchQuery) -> list[dict[str, Any]]:
         filters = build_filters(query)
+        # A client per search: fli keeps the session needed for the sellers
+        # lookup on the client, and searches may run side by side.
+        client = self._client if self._client is not None else self._new_client()
         try:
-            results = self._search_client().search(
-                filters, top_n=self._top_n, currency=query.currency, country="MY"
-            )
+            results = client.search(filters, top_n=self._top_n, currency=query.currency, country="MY")
         except SourceError:
             raise
         except Exception as e:  # fli raises its own error family; keep the run alive
             raise SourceError(f"{type(e).__name__}: {e}") from e
-        rows = to_observations(query, results, verify_url(query))
+
+        def page(item: Any) -> str | None:
+            build = getattr(client, "build_flight_booking_url", None)
+            if build is None:
+                return None
+            return build(
+                item, currency=query.currency, country="MY",
+                seat_type=filters.seat_type, passenger_info=filters.passenger_info,
+            )
+
+        rows = to_observations(query, results, verify_url(query), page)
+        session = getattr(client, "_last_session_id", None)
+        for r in rows:
+            r["_ref"] = (r["_ref"], client, filters, session, query.currency)
         log.info("%s: %d fares", query.label(), len(rows))
         return rows
+
+    def _new_client(self):
+        from fli.search import SearchFlights
+
+        return SearchFlights()
+
+    def sellers(self, row: dict[str, Any]) -> dict[str, Any] | None:
+        """Ask Google who sells this exact fare, cheapest first. One request.
+
+        Returns the seller_* fields for the row, or None if Google listed none.
+        """
+        ref = row.get("_ref")
+        if not isinstance(ref, tuple) or len(ref) != 5:
+            return None
+        item, client, filters, session, currency = ref
+        try:
+            options = client.get_booking_options(item, filters, currency=currency, country="MY", session_id=session)
+        except Exception as e:
+            raise SourceError(f"sellers: {type(e).__name__}: {e}") from e
+        return sellers_fields(options)
+
+
+def sellers_fields(options: list[Any]) -> dict[str, Any] | None:
+    listed = []
+    for o in options or []:
+        # Google's click-through works like tapping the seller on Google Flights;
+        # the raw seller link is the fallback.
+        url = getattr(o, "google_click_url", None) or getattr(o, "booking_url", None)
+        price = getattr(o, "price", None)
+        name = getattr(o, "vendor_name", None)
+        if price is None or not name:
+            continue
+        listed.append({
+            "name": name,
+            "price": round(float(price), 2),
+            "currency": (getattr(o, "currency", None) or "").upper() or None,
+            "is_airline": bool(getattr(o, "is_airline_direct", False)),
+            "fare": getattr(o, "fare_name", None),
+            "url": url,
+        })
+    if not listed:
+        return None
+    # Cheapest first; the airline itself wins a tie.
+    listed.sort(key=lambda x: (x["price"], not x["is_airline"]))
+    best = listed[0]
+    return {
+        "seller_name": best["name"],
+        "seller_is_airline": best["is_airline"],
+        "seller_price": best["price"],
+        "seller_url": best["url"],
+        "sellers": listed[:6],
+    }
+
+
+def strip_private(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drop in-memory helpers (keys starting with _) before storing rows."""
+    return [{k: v for k, v in r.items() if not k.startswith("_")} for r in rows]

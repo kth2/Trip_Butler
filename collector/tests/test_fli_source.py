@@ -95,3 +95,39 @@ def test_source_asks_for_myr_and_wraps_errors():
     assert "google.com/travel/flights" in rows[0]["verify_url"]
     with pytest.raises(SourceError, match="ConnectionError"):
         FliSource(client=FakeClient(exc=ConnectionError("blocked"))).search(query())
+
+
+def test_sellers_pick_cheapest_and_airline_wins_tie():
+    from types import SimpleNamespace as NS
+
+    from butler_collector.sources.fli_source import sellers_fields
+
+    got = sellers_fields([
+        NS(vendor_name="Trip.com", price=500, currency="myr", is_airline_direct=False, booking_url="https://t", google_click_url=None, fare_name=None),
+        NS(vendor_name="AirAsia", price=500, currency="MYR", is_airline_direct=True, booking_url=None, google_click_url="https://g", fare_name="Value"),
+        NS(vendor_name="NoPrice", price=None, currency="MYR", is_airline_direct=False, booking_url="x", google_click_url=None, fare_name=None),
+    ])
+    assert got["seller_name"] == "AirAsia" and got["seller_is_airline"] and got["seller_url"] == "https://g"
+    assert [s["name"] for s in got["sellers"]] == ["AirAsia", "Trip.com"]
+    assert sellers_fields([]) is None
+
+
+def test_add_sellers_only_asks_for_the_cheapest_and_never_fails():
+    from butler_collector.runner import add_sellers
+
+    asked = []
+
+    class Src:
+        def sellers(self, row):
+            asked.append(row["price"])
+            return {"seller_name": "MAS"}
+
+    rows = [{"price": 300, "_ref": 1}, {"price": 200, "_ref": 2}, {"price": 100}]
+    add_sellers(Src(), rows)
+    assert asked == [200] and rows[1]["seller_name"] == "MAS"
+
+    class Broken:
+        def sellers(self, row):
+            raise RuntimeError("boom")
+
+    add_sellers(Broken(), [{"price": 1, "_ref": 1}])  # no exception

@@ -24,6 +24,8 @@ from typing import Any, Callable
 from butler_collector.models import Passengers, SearchQuery, parse_date
 from butler_collector.planner import spread_pick
 from butler_collector.sources.base import SourceError
+from butler_collector.runner import add_sellers
+from butler_collector.sources.fli_source import strip_private
 
 log = logging.getLogger(__name__)
 
@@ -219,9 +221,11 @@ def process_explore_requests(
                 checked_bags=int(prefs.get("checked_bags") or 0), currency=currency, max_results=1,
             )
             try:
-                return cand, source.search(q)
+                fares = source.search(q)
             except SourceError as e:
                 return cand, str(e)
+            add_sellers(source, fares[:1])
+            return cand, strip_private(fares)
 
         picks = pick_to_confirm(all_rows, r["budget"], int(prefs.get("explore_confirm_top") or 0))
         with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:

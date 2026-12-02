@@ -126,3 +126,7 @@ class FallbackSource:
             self.fallback_calls += 1
             log.info("%s failed (%s); trying %s", self.primary.name, e, self.fallback.name)
             return self.fallback.search(q)
+
+    def sellers(self, row: dict[str, Any]) -> dict[str, Any] | None:
+        lookup = getattr(self.primary, "sellers", None)
+        return lookup(row) if lookup else None

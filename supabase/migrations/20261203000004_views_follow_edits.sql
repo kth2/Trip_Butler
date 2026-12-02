@@ -16,7 +16,8 @@ where o.destination = w.destination
 group by 1, 2;
 alter view watch_price_daily set (security_invoker = true);
 
-create or replace view watch_best_current as
+drop view if exists watch_best_current;
+create view watch_best_current as
 with matching as (
   select o.*
   from flight_observations o

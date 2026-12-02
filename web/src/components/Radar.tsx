@@ -1,4 +1,4 @@
-import { ago, money, stopsLabel, tripDates, until } from "../lib/format";
+import { ago, money, stopsLabel, tripDates, until, airlinesLabel } from "../lib/format";
 import type { BestCurrent, CollectorRun, DailyPrice, Preferences, Watch } from "../lib/types";
 import { PriceChart } from "./PriceChart";
 import { Empty, VerdictBadge } from "./ui";
@@ -54,7 +54,7 @@ export function Radar({
                   <div className="hint truncate">
                     {w.name ? `${w.name} · ` : ""}
                     {w.trip_type === "one_way" ? "One way" : "Return"}
-                    {!w.active && " · paused"}
+                    {w.booked_at ? " · booked" : !w.active && " · paused"}
                   </div>
                 </div>
                 <div className="shrink-0 text-right">
@@ -64,7 +64,7 @@ export function Radar({
               </div>
               {b && (
                 <div className="hint mt-2">
-                  Cheapest last check: {tripDates(b.depart_date, b.return_date)} · {(b.airlines ?? []).join(", ")}{" "}
+                  Cheapest last check: {tripDates(b.depart_date, b.return_date)} · {airlinesLabel(b)}{" "}
                   {stopsLabel(b.stops) && `· ${stopsLabel(b.stops)}`}
                 </div>
               )}
@@ -81,7 +81,7 @@ export function Radar({
                     `Checked ${ago(w.last_checked_at)}`
                   )}
                 </span>
-                <span>{w.active ? `Next ${until(w.next_check_at)}` : "Paused"}</span>
+                <span>{w.booked_at ? "Booked" : w.active ? `Next ${until(w.next_check_at)}` : "Paused"}</span>
               </div>
             </button>
           );

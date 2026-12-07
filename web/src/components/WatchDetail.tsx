@@ -4,6 +4,7 @@ import { must, supabase } from "../lib/supabase";
 import type { BestCurrent, DailyPrice, HotelBest, HotelWatch, Observation, Preferences, Watch } from "../lib/types";
 import { hotelLabel, hotelPrice, stayDates } from "./HotelDetail";
 import { PriceChart } from "./PriceChart";
+import { airlineRuleText } from "./AirlinePicker";
 import { routeLabel } from "./Radar";
 import { ErrorBox, Section, Spinner, VerdictBadge } from "./ui";
 
@@ -110,6 +111,10 @@ export function WatchDetail({
               {watch.trip_type === "one_way" ? "One way" : "Return"} ·{" "}
               {watch.depart_from ? `${day(watch.depart_from)} to ${day(watch.depart_to)}` : "rolling window"}
             </p>
+            {(() => {
+              const rule = airlineRuleText(watch.airlines_only ?? prefs?.airlines_only, watch.airlines_blocked ?? prefs?.airlines_blocked);
+              return rule ? <p className="hint">Airlines: {rule}</p> : null;
+            })()}
           </div>
           {best && <VerdictBadge verdict={best.verdict} confidence={best.confidence} />}
         </div>

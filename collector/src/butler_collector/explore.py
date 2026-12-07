@@ -21,11 +21,11 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
 
-from butler_collector.models import Passengers, SearchQuery, parse_date
+from butler_collector.models import Passengers, SearchQuery, airline_rules, parse_date
 from butler_collector.planner import spread_pick
 from butler_collector.sources.base import SourceError
-from butler_collector.runner import add_sellers
-from butler_collector.sources.fli_source import strip_private
+from butler_collector.runner import add_sellers, keep_allowed
+from butler_collector.sources.fli_source import fli_airlines, strip_private
 
 log = logging.getLogger(__name__)
 
@@ -96,6 +96,7 @@ def fli_explore(origin: str, depart: date, nights: int | None, pax: Passengers, 
     from fli.models import Airport, ExploreRegion, ExploreSearchFilters, MaxStops, PassengerInfo, SeatType, TripType
     from fli.search import SearchExplore
 
+    only, blocked = airline_rules(None, prefs)
     stops = {"any": "ANY", "non_stop": "NON_STOP", "one_stop": "ONE_STOP_OR_FEWER", "two_stops": "TWO_OR_FEWER_STOPS"}
     try:
         filters = ExploreSearchFilters(
@@ -108,6 +109,8 @@ def fli_explore(origin: str, depart: date, nights: int | None, pax: Passengers, 
             stops=MaxStops[stops[prefs.get("max_stops") or "any"]],
             seat_type=SeatType[(prefs.get("cabin") or "economy").upper()],
             trip_length_window=[4, 23, nights, nights] if nights else None,
+            airlines=fli_airlines(only) or None,
+            airlines_exclude=fli_airlines(blocked) or None,
         )
         result = SearchExplore().search(filters, currency=prefs.get("currency") or "MYR", country="MY")
     except Exception as e:
@@ -180,6 +183,7 @@ def process_explore_requests(
     eligible = {a["iata_code"] for a in store.departure_airports(list(prefs.get("departure_countries") or []))}
     today = (now + timedelta(hours=8)).date()
     currency = prefs.get("currency") or "MYR"
+    only, blocked = airline_rules(None, prefs)
 
     for req in pending:
         rid = str(req["id"])
@@ -219,11 +223,13 @@ def process_explore_requests(
                 passengers=r["passengers"], cabin=prefs.get("cabin") or "economy",
                 max_stops=prefs.get("max_stops") or "any", baggage=prefs.get("baggage") or "carry_on",
                 checked_bags=int(prefs.get("checked_bags") or 0), currency=currency, max_results=1,
+                airlines_only=only, airlines_blocked=blocked,
             )
             try:
                 fares = source.search(q)
             except SourceError as e:
                 return cand, str(e)
+            fares = keep_allowed(fares, only, blocked)
             add_sellers(source, fares[:1])
             return cand, strip_private(fares)
 

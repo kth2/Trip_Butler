@@ -3,6 +3,7 @@ import { currentSubscription, disablePush, enablePush, pushSupported } from "../
 import { must, supabase } from "../lib/supabase";
 import type { Preferences } from "../lib/types";
 import { startCollector } from "./Explore";
+import { AirlinePicker } from "./AirlinePicker";
 import { OriginChips, useDepartureAirports } from "./AirportPicker";
 import { ErrorBox, Field, Section } from "./ui";
 
@@ -85,6 +86,8 @@ export function Settings({ prefs, onSaved, onSignOut }: { prefs: Preferences; on
       baggage: d.baggage,
       check_interval_hours: Number(d.check_interval_hours),
       alerts_enabled: d.alerts_enabled,
+      airlines_only: d.airlines_only ?? [],
+      airlines_blocked: d.airlines_blocked ?? [],
       updated_at: new Date().toISOString(),
     };
     for (const f of NUMERIC) {
@@ -105,6 +108,11 @@ export function Settings({ prefs, onSaved, onSignOut }: { prefs: Preferences; on
     setBusy(true);
     try {
       must(await supabase().from("preferences").update(row).eq("id", 1));
+      const same = (a: unknown, b: string[]) => JSON.stringify([...((a as string[]) ?? [])].sort()) === JSON.stringify([...b].sort());
+      if (!same(row.airlines_only, prefs.airlines_only ?? []) || !same(row.airlines_blocked, prefs.airlines_blocked ?? [])) {
+        // New airline choice: check routes again soon, so the best price follows it.
+        must(await supabase().from("watches").update({ next_check_at: new Date().toISOString() }).eq("active", true));
+      }
       setSaved(true);
       onSaved();
     } catch (e) {
@@ -215,6 +223,27 @@ export function Settings({ prefs, onSaved, onSignOut }: { prefs: Preferences; on
             </select>
           </Field>
         </div>
+      </Section>
+
+      <Section
+        title="Airlines"
+        note="For every flight search, route and deal alert. Fares with any flight on an airline you rule out are never shown or alerted. A route can choose its own."
+      >
+        <Field label="Only fly with" hint="Empty = any airline. If set, every flight of the trip must be one of these.">
+          <AirlinePicker
+            value={(d.airlines_only as string[]) ?? []}
+            exclude={(d.airlines_blocked as string[]) ?? []}
+            onChange={(v) => set("airlines_only", v)}
+          />
+        </Field>
+        <Field label="Never fly with" hint="e.g. a budget airline whose service you didn't like.">
+          <AirlinePicker
+            tone="danger"
+            value={(d.airlines_blocked as string[]) ?? []}
+            exclude={(d.airlines_only as string[]) ?? []}
+            onChange={(v) => set("airlines_blocked", v)}
+          />
+        </Field>
       </Section>
 
       <Section title="Deal rules" note="Fixed arithmetic on real prices. Every verdict lists the rules it used.">

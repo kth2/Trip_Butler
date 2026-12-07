@@ -1,3 +1,4 @@
+import { airlineName, searchAirlines } from "./airlines";
 import { describe, expect, it } from "vitest";
 import { buildChart } from "./chart";
 import { normalizeUrl } from "./supabase";
@@ -109,5 +110,23 @@ describe("explore ranking", () => {
   it("prefills a watch around the found dates", () => {
     const w = watchFromResult(row({ depart_date: "2099-03-10", return_date: "2099-03-15" }));
     expect(w).toMatchObject({ destination: "BKK", origins: ["KUL"], depart_from: "2099-03-03", depart_to: "2099-03-17", trip_nights_min: 5 });
+  });
+});
+
+describe("airlines", () => {
+  it("finds airlines by name or code, common ones first", () => {
+    const found = searchAirlines("airasia");
+    expect(found[0]).toBe("AK");
+    expect(found).toEqual(expect.arrayContaining(["D7", "FD"]));
+    expect(searchAirlines("MH")[0]).toBe("MH");
+    expect(airlineName("OD")).toBe("Batik Air Malaysia");
+  });
+
+  it("a route follows Settings until it chooses its own airlines", () => {
+    const base = { ...formFromWatch(), destination: "BKK" };
+    expect(rowFromForm(base)).toMatchObject({ airlines_only: null, airlines_blocked: null });
+    const own = rowFromForm({ ...base, airlines_custom: true, airlines_blocked: ["AK"] });
+    expect(own).toMatchObject({ airlines_only: [], airlines_blocked: ["AK"] });
+    expect(formFromWatch({ airlines_blocked: [] }).airlines_custom).toBe(true);
   });
 });

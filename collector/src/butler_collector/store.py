@@ -206,7 +206,7 @@ class SupabaseStore:
     ) -> list[dict[str, Any]]:
         params = [
             ("select", "price,currency,stops,trip_type,adults,children,infants_in_seat,"
-             "bags_wanted,checked_bags_wanted,price_includes_bags"),
+             "bags_wanted,checked_bags_wanted,price_includes_bags,airlines"),
             ("origin", f"eq.{obs['origin']}"),
             ("destination", f"eq.{obs['destination']}"),
             ("trip_type", f"eq.{obs['trip_type']}"),

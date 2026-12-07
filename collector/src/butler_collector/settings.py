@@ -19,6 +19,7 @@ from butler_collector.models import (
     TRIP_TYPES,
     Passengers,
     ResolvedWatch,
+    airline_rules,
     parse_date,
 )
 
@@ -134,6 +135,7 @@ def resolve_watch(
         nights = []
 
     budget = values["budget_myr"]
+    only, blocked = airline_rules(watch, prefs)
     return ResolvedWatch(
         id=wid,
         name=watch.get("name"),
@@ -154,4 +156,6 @@ def resolve_watch(
         results_per_search=int(prefs["results_per_search"]),
         currency=str(prefs["currency"]),
         search_cursor=int(watch.get("search_cursor") or 0),
+        airlines_only=only,
+        airlines_blocked=blocked,
     )

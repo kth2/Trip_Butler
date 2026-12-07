@@ -20,6 +20,10 @@ export interface WatchFormState {
   checked_bags: string;
   budget_myr: string;
   check_interval_hours: string;
+  /** false: follow the airline choice in Settings. */
+  airlines_custom: boolean;
+  airlines_only: string[];
+  airlines_blocked: string[];
 }
 
 const s = (v: number | string | null | undefined) => (v === null || v === undefined ? "" : String(v));
@@ -44,6 +48,9 @@ export function formFromWatch(w?: Partial<Watch>): WatchFormState {
     checked_bags: s(w?.checked_bags),
     budget_myr: s(w?.budget_myr),
     check_interval_hours: s(w?.check_interval_hours),
+    airlines_custom: w?.airlines_only != null || w?.airlines_blocked != null,
+    airlines_only: w?.airlines_only ?? [],
+    airlines_blocked: w?.airlines_blocked ?? [],
   };
 }
 
@@ -94,5 +101,7 @@ export function rowFromForm(f: WatchFormState): Partial<Watch> {
     checked_bags: int(f.checked_bags),
     budget_myr: num(f.budget_myr),
     check_interval_hours: int(f.check_interval_hours),
+    airlines_only: f.airlines_custom ? f.airlines_only : null,
+    airlines_blocked: f.airlines_custom ? f.airlines_blocked : null,
   };
 }

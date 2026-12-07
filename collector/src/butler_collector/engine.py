@@ -29,6 +29,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from butler_collector.models import airlines_allowed
+
 ENGINE_VERSION = "v1"
 
 
@@ -184,8 +186,14 @@ def score_and_alert(
     observations: list[dict[str, Any]],
     now: datetime,
     pusher: Any | None = None,
+    airlines: tuple[Any, Any] = ((), ()),
 ) -> dict[str, Any]:
-    """Score this check's observations for one watch, and raise an alert for the best Buy."""
+    """Score this check's observations for one watch, and raise an alert for the best Buy.
+
+    `airlines` is (only, blocked): fares on airlines you ruled out are left out
+    of the price history too, so a cheap airline you avoid never makes your
+    allowed fares look expensive.
+    """
     if not observations:
         return {"scored": 0, "alert": None}
     since = now - timedelta(days=int(prefs["history_days"]))
@@ -195,7 +203,11 @@ def score_and_alert(
         key = comparable_key(o)
         if key not in cache:
             start, end = month_bounds(date.fromisoformat(str(o["depart_date"])[:10]))
-            cache[key] = store.comparable_observations(o, start, end, since)
+            found = store.comparable_observations(o, start, end, since)
+            only, blocked = airlines
+            if only or blocked:
+                found = [c for c in found if airlines_allowed(c.get("airlines"), only, blocked)]
+            cache[key] = found
         scores.append((o, score_observation(o, cache[key], prefs, budget_myr)))
 
     store.upsert_scores([s.row() for _, s in scores])

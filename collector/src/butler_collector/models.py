@@ -33,6 +33,40 @@ OVERRIDABLE = (
 )
 
 
+def airline_codes(values: Any) -> tuple[str, ...]:
+    """Clean a list of airline codes: upper case, 2 characters, no repeats."""
+    out: list[str] = []
+    for v in values or []:
+        code = str(v or "").strip().upper()
+        if len(code) == 2 and code.isalnum() and code not in out:
+            out.append(code)
+    return tuple(out)
+
+
+def airline_rules(watch: dict[str, Any] | None, prefs: dict[str, Any]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """(only, blocked) airline codes for a watch. A watch's own list (even an
+    empty one) replaces the setting; NULL follows the setting."""
+    watch = watch or {}
+    only = watch.get("airlines_only")
+    blocked = watch.get("airlines_blocked")
+    only = airline_codes(prefs.get("airlines_only") if only is None else only)
+    blocked = airline_codes(prefs.get("airlines_blocked") if blocked is None else blocked)
+    return tuple(c for c in only if c not in blocked), blocked
+
+
+def airlines_allowed(airlines: Any, only: tuple[str, ...] | list[str], blocked: tuple[str, ...] | list[str]) -> bool:
+    """True when every flight of a fare is by an allowed airline.
+
+    A fare with no airline listed is kept only when no "only" list is set.
+    """
+    codes = [str(a).upper() for a in (airlines or []) if a]
+    if any(c in blocked for c in codes):
+        return False
+    if only:
+        return bool(codes) and all(c in only for c in codes)
+    return True
+
+
 @dataclass(frozen=True)
 class Passengers:
     adults: int
@@ -61,6 +95,9 @@ class SearchQuery:
     checked_bags: int
     currency: str
     max_results: int
+    # IATA airline codes. Empty means no limit.
+    airlines_only: tuple[str, ...] = ()
+    airlines_blocked: tuple[str, ...] = ()
 
     def label(self) -> str:
         dates = self.depart_date.isoformat()
@@ -92,6 +129,8 @@ class ResolvedWatch:
     results_per_search: int
     currency: str
     search_cursor: int = 0
+    airlines_only: tuple[str, ...] = ()
+    airlines_blocked: tuple[str, ...] = ()
 
 
 @dataclass

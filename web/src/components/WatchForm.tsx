@@ -2,6 +2,7 @@ import { useState } from "react";
 import { must, supabase } from "../lib/supabase";
 import type { Preferences, Watch } from "../lib/types";
 import { formFromWatch, rowFromForm, validate, type WatchFormState } from "../lib/watchForm";
+import { AirlinePicker, airlineRuleText } from "./AirlinePicker";
 import { AirportSearch, OriginChips, useDepartureAirports } from "./AirportPicker";
 import { ErrorBox, Field, Section, Segmented } from "./ui";
 
@@ -147,7 +148,7 @@ export function WatchForm({
       </Section>
 
       <button type="button" className="hint w-full py-1 underline" onClick={() => setMore(!more)}>
-        {more ? "Hide" : "Show"} travellers, cabin, bags and check interval
+        {more ? "Hide" : "Show"} travellers, cabin, bags, airlines and check interval
       </button>
 
       {more && (
@@ -208,6 +209,26 @@ export function WatchForm({
               />
             </Field>
           </div>
+          <Field label="Airlines">
+            <select
+              className="input"
+              value={f.airlines_custom ? "custom" : ""}
+              onChange={(e) => set("airlines_custom", e.target.value === "custom")}
+            >
+              <option value="">My settings ({airlineRuleText(prefs?.airlines_only, prefs?.airlines_blocked) ?? "any airline"})</option>
+              <option value="custom">Choose for this route</option>
+            </select>
+          </Field>
+          {f.airlines_custom && (
+            <>
+              <Field label="Only fly with" hint="Empty = any airline.">
+                <AirlinePicker value={f.airlines_only} exclude={f.airlines_blocked} onChange={(v) => set("airlines_only", v)} />
+              </Field>
+              <Field label="Never fly with">
+                <AirlinePicker tone="danger" value={f.airlines_blocked} exclude={f.airlines_only} onChange={(v) => set("airlines_blocked", v)} />
+              </Field>
+            </>
+          )}
           <Field label="Check prices">
             <select className="input" value={f.check_interval_hours} onChange={(e) => set("check_interval_hours", e.target.value)}>
               {INTERVALS.map(([v, l]) => (

@@ -198,7 +198,7 @@ export function Explore({ prefs, onWatched }: { prefs: Preferences | null; onWat
   return (
     <div className="space-y-3">
       {showForm ? (
-        <Section title="Where can my budget take me?" note="Finds the cheapest destinations for your dates. Empty fields follow Settings.">
+        <Section title="Where can my budget take me?" note="Finds the cheapest destinations for your dates. Empty fields, and your airline choice, follow Settings.">
           <Field label="Budget for the whole group (RM)">
             <input
               className="input"

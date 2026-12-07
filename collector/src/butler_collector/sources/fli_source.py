@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable
 
-from butler_collector.models import SearchQuery
+from butler_collector.models import SearchQuery, airlines_allowed
 from butler_collector.sources.base import SourceError, base_observation
 
 log = logging.getLogger(__name__)
@@ -101,7 +101,11 @@ def build_filters(q: SearchQuery):
     except ValueError as e:
         raise SourceError(f"Invalid travellers: {e}") from None
 
+    only = fli_airlines(q.airlines_only)
+    blocked = fli_airlines(q.airlines_blocked)
     return FlightSearchFilters(
+        airlines=only or None,
+        airlines_exclude=blocked or None,
         trip_type=TripType.ROUND_TRIP if q.return_date else TripType.ONE_WAY,
         passenger_info=passengers,
         flight_segments=segments,
@@ -112,6 +116,19 @@ def build_filters(q: SearchQuery):
         # stored as quoted (price_includes_bags = false) and the value engine
         # adds bag fees from bags_wanted.
     )
+
+
+def fli_airlines(codes: Any) -> list[Any]:
+    """fli Airline members for IATA codes. Codes fli does not know are left to
+    the check on each fare (see airlines_allowed)."""
+    from fli.models import Airline
+
+    out = []
+    for c in codes or ():
+        member = Airline.__members__.get(c) or Airline.__members__.get(f"_{c}")
+        if member is not None:
+            out.append(member)
+    return out
 
 
 def _airline_name(obj: Any) -> str | None:
@@ -182,6 +199,8 @@ def to_observations(
                 "_ref": item,
             }
         )
+        if not airlines_allowed(airlines, q.airlines_only, q.airlines_blocked):
+            continue
         rows.append(row)
     rows.sort(key=lambda r: r["price"])
     rows = rows[: q.max_results]

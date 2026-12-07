@@ -36,6 +36,8 @@ export interface Preferences {
   alert_cooldown_hours: number;
   alert_min_drop_pct: number;
   alerts_enabled: boolean;
+  airlines_only: string[];
+  airlines_blocked: string[];
 }
 
 export interface Watch {
@@ -69,6 +71,9 @@ export interface Watch {
   booked_at?: string | null;
   booked_price?: number | null;
   booked_note?: string | null;
+  /** NULL follows Settings; an empty list means no limit for this route. */
+  airlines_only?: string[] | null;
+  airlines_blocked?: string[] | null;
 }
 
 export interface Seller {

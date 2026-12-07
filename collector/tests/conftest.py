@@ -45,6 +45,8 @@ DB_DEFAULT_PREFERENCES: dict[str, Any] = {
     "explore_confirm_top": 5,
     "hotel_min_checks": 6,
     "hotel_results_per_check": 15,
+    "airlines_only": [],
+    "airlines_blocked": [],
 }
 
 AIRPORTS = [

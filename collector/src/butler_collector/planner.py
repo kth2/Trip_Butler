@@ -58,6 +58,8 @@ def plan_searches(w: ResolvedWatch) -> tuple[list[SearchQuery], int]:
             checked_bags=w.checked_bags,
             currency=w.currency,
             max_results=w.results_per_search,
+            airlines_only=w.airlines_only,
+            airlines_blocked=w.airlines_blocked,
         )
         for i in picks
         for origin in w.origins

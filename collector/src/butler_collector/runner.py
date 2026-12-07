@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
 
 from butler_collector.engine import score_and_alert
-from butler_collector.models import RunStats
+from butler_collector.models import RunStats, airlines_allowed
 from butler_collector.planner import plan_searches
 from butler_collector.settings import WatchConfigError, resolve_watch
 from butler_collector.sources.base import FlightSource, SourceError
@@ -107,6 +107,7 @@ def run_once(
                     log.warning("%s failed: %s", q.label(), e)
                     _err(stats, wid, str(e), q.label())
                     continue
+                found = keep_allowed(found, q.airlines_only, q.airlines_blocked)
                 observed_at = datetime.now(timezone.utc).isoformat()
                 for r in found:
                     r["watch_id"] = wid
@@ -135,7 +136,8 @@ def run_once(
             if score and inserted:
                 try:
                     result = score_and_alert(
-                        store, prefs, wid, resolved.name, resolved.budget_myr, inserted, now, pusher
+                        store, prefs, wid, resolved.name, resolved.budget_myr, inserted, now, pusher,
+                        airlines=(resolved.airlines_only, resolved.airlines_blocked),
                     )
                     stats.scored += result["scored"]
                     if result["alert"]:
@@ -172,6 +174,17 @@ def run_once(
     if run_id:
         store.finish_run(run_id, _run_fields(stats, stats.status))
     return stats
+
+
+def keep_allowed(rows: list[dict[str, Any]], only: Any, blocked: Any) -> list[dict[str, Any]]:
+    """Drop fares on airlines you ruled out, and rank the rest again."""
+    if not only and not blocked:
+        return rows
+    kept = [r for r in rows if airlines_allowed(r.get("airlines"), only, blocked)]
+    kept.sort(key=lambda r: float(r["price"]) if r.get("price") is not None else float("inf"))
+    for rank, r in enumerate(kept, start=1):
+        r["rank_in_search"] = rank
+    return kept
 
 
 def add_sellers(source: Any, rows: list[dict[str, Any]], pause: Callable[[], Any] | None = None) -> None:

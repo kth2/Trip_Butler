@@ -1,6 +1,10 @@
 // TEMPORARY: run the app's planner against the live services from a GitHub runner.
 import { arrangeDays, cityGuide, datesBetween, findPlaces, geocode, dayRouteUrl } from "../web/src/lib/planner.ts";
 import { rateToMyr, bookingLinks } from "../web/src/lib/booking.ts";
+const real = globalThis.fetch;
+// Node's default user agent is refused by Nominatim; identify the app honestly, as its usage policy asks.
+globalThis.fetch = ((u: string, init: RequestInit = {}) =>
+  real(u, { ...init, headers: { ...(init.headers as object), "User-Agent": "TripButler-test/1.0 (github.com/kth2/Trip_Butler)" } })) as typeof fetch;
 const kinds = ["sights", "museums", "viewpoints", "parks", "markets", "temples"];
 const base = await geocode("Star Hostel Taichung Parklane, Taichung");
 console.log("base", base);

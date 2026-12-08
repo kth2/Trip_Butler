@@ -94,7 +94,7 @@ jobs:
             set-settings)
               read -r -a pairs <<< "$SETTINGS"
               butler settings set "${pairs[@]}" ;;
-            list-airports) bash scripts/probe.sh; butler try-hotels --city "Taichung" --checkin 2027-03-10 --checkout 2027-03-14 || true ;;
+            list-airports) bash scripts/probe.sh ;;
             try-search)
               args=(try --from "$FROM" --to "$TO")
               if [[ "$DATES" == *..* ]]; then

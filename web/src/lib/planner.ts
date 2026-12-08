@@ -301,7 +301,7 @@ export function kindFromDescription(desc: string | null | undefined): string | n
   if (/mountain|peak|beach|waterfall|lake|hot spring|island|cave|gorge|trail|forest/.test(d)) return "nature";
   if (/park|garden/.test(d)) return "parks";
   if (/viewpoint|observation|lookout|observatory/.test(d)) return "viewpoints";
-  if (/landmark|historic|heritage|former|monument|memorial|castle|palace|fort|tower|theat|opera|cultural|street|old town|square|residence|ruins|plaza|stadium/.test(d)) return "sights";
+  if (/landmark|historic|heritage|former|monument|memorial|castle|palace|fort|tower|theat|opera|cultural|street|old town|square|residence|ruins|plaza/.test(d)) return "sights";
   return null;
 }
 
@@ -341,7 +341,7 @@ async function wikipediaPlaces(base: Point, radiusKm: number, kinds: string[], f
     generator: "geosearch",
     ggscoord: `${base.lat.toFixed(6)}|${base.lon.toFixed(6)}`,
     ggsradius: String(Math.min(10000, Math.round(radiusKm * 1000))),
-    ggslimit: "300",
+    ggslimit: "500",
     prop: "description|coordinates",
     colimit: "max",
   });

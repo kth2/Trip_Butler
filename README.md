@@ -14,7 +14,8 @@ This repository follows the [architecture and build plan](https://claude.ai/arti
 | 2. Flight radar | done | Installable app: route list, price history chart, Buy / Wait verdicts with reasons, alerts on your phone, settings screen |
 | 3. Explore | done | "Where can RM X take me?": cheapest destinations for your dates and budget, top ones confirmed with a real flight search, one tap to watch a route. *Check prices now* button |
 | 4. Hotels | done | Hotel price watching from Google Hotels for exact dates and guests, linked to a flight route as one trip, Buy / Wait with alerts, cheapest seller and booking link, Mark as booked |
-| 5 to 6 | next | Attractions and day plans, whole-trip value |
+| 5. Hotel choice and day plans | done | One-tap links to Agoda, Booking.com, Trip.com and Hostelworld for every hotel (editable list), each hotel's official website, prices you checked yourself compared in RM with Google's cheapest seller, shortlist and follow one hotel. *Plans* tab: places near your hotel from Wikipedia and OpenStreetMap, spread over the days by area, editable, with each day's route in Google Maps |
+| 6 | next | Whole-trip value |
 
 | Part | Where | What it does |
 | --- | --- | --- |
@@ -75,6 +76,8 @@ All of these are on the app's *Settings* screen (stored in the `preferences` row
 | `checked_bag_fee_myr`, `stop_penalty_myr` | Added to a fare before comparing (per bag per person per flight; per stop) | RM80, RM40 |
 | `alerts_enabled`, `alert_cooldown_hours`, `alert_min_drop_pct` | When to alert again for the same route | on, 24 h, 5% |
 | `searches_per_check`, `results_per_search`, `request_delay_seconds` | How much each check asks the source for | 6, 5, 3 s |
+| `booking_sites` | Booking sites linked on every hotel, as link templates | Agoda, Booking.com, Trip.com, Hostelworld |
+| `plan_stops_per_day`, `plan_radius_km`, `plan_kinds` | Day planner: places a day, how far from the hotel, kinds of places | 4, 8 km, sights / museums / viewpoints / parks / markets / temples |
 | `score_weights` | Whole-trip weights (phase 6) | 25 / 25 / 20 / 15 / 15 |
 
 ## Running things yourself

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { day } from "../lib/format";
 import { arrangeDays, dayRouteUrl, datesBetween, KINDS, placeUrl, toItem, type PlanDay, type PlanItem } from "../lib/planner";
 import { must, supabase } from "../lib/supabase";
+import { capacityFromWindows, dayWindows, type TripFlight } from "../lib/stay";
 import type { Preferences, TripPlan } from "../lib/types";
 import { ErrorBox, Section } from "./ui";
 
@@ -22,12 +23,14 @@ function kindLabel(k?: string): string {
 export function PlanDetail({
   plan,
   prefs,
+  flight,
   note,
   onEdit,
   onDeleted,
 }: {
   plan: TripPlan;
   prefs: Preferences | null;
+  flight?: TripFlight;
   note: string | null;
   onEdit: () => void;
   onDeleted: () => void;
@@ -38,6 +41,7 @@ export function PlanDetail({
   const [custom, setCustom] = useState("");
   const [showGuide, setShowGuide] = useState(false);
   const base = plan.base_lat !== null && plan.base_lon !== null ? { lat: plan.base_lat, lon: plan.base_lon } : null;
+  const windows = dayWindows(days.map((d) => d.date), flight, prefs ?? {});
   const used = new Set(days.flatMap((d) => d.items.map((i) => i.id)));
   const unused = (plan.places ?? []).filter((p) => !used.has(p.id));
 
@@ -83,7 +87,9 @@ export function PlanDetail({
     if (!base) return;
     if (!confirm("Spread places over the days again by area? Your own stops and notes are removed.")) return;
     const perDay = plan.stops_per_day ?? prefs?.plan_stops_per_day ?? 4;
-    store(arrangeDays(base, plan.places ?? [], datesBetween(plan.start_date, plan.end_date), perDay));
+    const dates = datesBetween(plan.start_date, plan.end_date);
+    const caps = flight && prefs ? capacityFromWindows(dayWindows(dates, flight, prefs), perDay, prefs) : undefined;
+    store(arrangeDays(base, plan.places ?? [], dates, perDay, caps));
   };
 
   const del = async () => {
@@ -141,7 +147,12 @@ export function PlanDetail({
         const tag = days.length > 1 && di === 0 ? " · arrival" : days.length > 1 && di === days.length - 1 ? " · departure" : "";
         return (
           <Section key={d.date} title={`Day ${di + 1} · ${weekday(d.date)} ${day(d.date, false)}${tag}`}>
-            {d.items.length === 0 && <p className="hint">Free day. Add a stop below.</p>}
+            {windows[di]?.note && (
+              <p className="-mt-2 text-sm text-brand-700 dark:text-brand-500">
+                ✈︎ {windows[di].note} · about {windows[di].hours} free hours
+              </p>
+            )}
+            {d.items.length === 0 && <p className="hint">{windows[di]?.note && windows[di].hours < 2 ? "Travel day." : "Free day. Add a stop below."}</p>}
             <ol className="space-y-2">
               {d.items.map((it, i) => (
                 <li key={it.id + i} className="rounded-xl bg-slate-50 p-3 text-sm dark:bg-slate-950">

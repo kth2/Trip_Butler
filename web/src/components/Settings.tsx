@@ -30,6 +30,13 @@ const NUMERIC: { key: keyof Preferences; label: string; hint?: string; nullable?
   { key: "stop_penalty_myr", label: "Cost of each stop (RM)", hint: "Makes direct flights win ties", section: "engine" },
   { key: "alert_cooldown_hours", label: "Quiet time between alerts (h)", section: "alerts" },
   { key: "alert_min_drop_pct", label: "Alert again sooner if price drops (%)", section: "alerts" },
+  { key: "stay_checkin_hour", label: "Hotel check-in from (hour)", hint: "24-hour clock, e.g. 15", section: "stay" },
+  { key: "stay_checkout_hour", label: "Hotel check-out by (hour)", hint: "e.g. 12", section: "stay" },
+  { key: "stay_night_before_hour", label: "Book the night before if landing before (hour)", hint: "0 = never", section: "stay" },
+  { key: "airport_buffer_minutes", label: "Leave for the airport before take-off (min)", hint: "Travel to the airport plus check-in", section: "stay" },
+  { key: "arrival_transfer_minutes", label: "From landing to the hotel (min)", hint: "Immigration, bags and the ride", section: "stay" },
+  { key: "plan_day_start_hour", label: "Day plans start (hour)", section: "plan" },
+  { key: "plan_day_end_hour", label: "Day plans end (hour)", section: "plan" },
   { key: "plan_stops_per_day", label: "Places a day", hint: "Arrival and departure days get half", section: "plan" },
   { key: "plan_radius_km", label: "How far from the hotel (km)", section: "plan" },
   { key: "searches_per_check", label: "Searches per check", hint: "More covers more dates but asks Google more often", section: "load" },
@@ -295,6 +302,13 @@ export function Settings({ prefs, onSaved, onSignOut }: { prefs: Preferences; on
             Reset to the usual four
           </button>
         </div>
+      </Section>
+
+      <Section
+        title="Hotel dates from flights"
+        note="For hotels set to match the flight: check-in is the day you land, check-out the day you leave for the airport."
+      >
+        <div className="grid grid-cols-2 gap-3">{num("stay")}</div>
       </Section>
 
       <Section title="Day plans" note="Used when a plan doesn't choose its own. Places come from OpenStreetMap.">

@@ -1,5 +1,6 @@
 import type { BookingSite } from "./booking";
 import type { Guide, Place, PlanDay } from "./planner";
+export type { TripFlight } from "./stay";
 
 export type Cabin = "economy" | "premium_economy" | "business" | "first";
 export type MaxStops = "any" | "non_stop" | "one_stop" | "two_stops";
@@ -45,6 +46,13 @@ export interface Preferences {
   plan_stops_per_day?: number;
   plan_radius_km?: number;
   plan_kinds?: string[];
+  stay_checkin_hour?: number;
+  stay_checkout_hour?: number;
+  stay_night_before_hour?: number;
+  airport_buffer_minutes?: number;
+  arrival_transfer_minutes?: number;
+  plan_day_start_hour?: number;
+  plan_day_end_hour?: number;
 }
 
 export interface Watch {
@@ -81,6 +89,7 @@ export interface Watch {
   /** NULL follows Settings; an empty list means no limit for this route. */
   airlines_only?: string[] | null;
   airlines_blocked?: string[] | null;
+  booked_observation_id?: number | null;
 }
 
 export interface Seller {
@@ -245,6 +254,8 @@ export interface HotelWatch {
   last_error: string | null;
   booked_at: string | null;
   booked_price: number | null;
+  follow_flight?: boolean;
+  dates_note?: string | null;
 }
 
 export interface HotelSeller {

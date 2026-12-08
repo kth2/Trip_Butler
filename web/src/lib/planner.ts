@@ -170,8 +170,9 @@ export function orderNearest<T extends Point>(base: Point, items: T[]): T[] {
 
 /** Spread the chosen places over the days. Each day takes the next slice of a
  * clockwise sweep around the hotel, so a day stays on one side of town. */
-export function arrangeDays(base: Point, places: Place[], dates: string[], perDay: number): PlanDay[] {
-  const caps = dayCapacity(dates.length, perDay);
+export function arrangeDays(base: Point, places: Place[], dates: string[], perDay: number, fixedCaps?: number[]): PlanDay[] {
+  // Stops per day: from the hours the flights leave free when known, else half on the first and last day.
+  const caps = fixedCaps && fixedCaps.length === dates.length ? fixedCaps : dayCapacity(dates.length, perDay);
   const total = caps.reduce((a, b) => a + b, 0);
   const chosen = places.slice(0, total);
   const angle = (p: Point) => Math.atan2(p.lat - base.lat, p.lon - base.lon);

@@ -187,6 +187,11 @@ export function HotelDetail({
                 Trip flight: {routeLabel(trip, prefs)}
               </a>
             )}
+            {hotel.follow_flight && (
+              <p className="mt-1 text-sm">
+                <span className="font-medium">Dates follow your flight.</span> {hotel.dates_note ?? ""}
+              </p>
+            )}
           </div>
           {best && <VerdictBadge verdict={best.verdict} confidence={best.confidence} />}
         </div>

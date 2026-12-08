@@ -13,7 +13,7 @@ import { ErrorBox, Spinner } from "./components/ui";
 import { WatchDetail } from "./components/WatchDetail";
 import { WatchForm } from "./components/WatchForm";
 import { connection, must, supabase } from "./lib/supabase";
-import type { Alert, BestCurrent, CollectorRun, DailyPrice, HotelBest, HotelProfile, HotelWatch, Preferences, TripPlan, Watch } from "./lib/types";
+import type { Alert, BestCurrent, CollectorRun, DailyPrice, HotelBest, HotelProfile, HotelWatch, Preferences, TripFlight, TripPlan, Watch } from "./lib/types";
 
 function useHash(): [string, (h: string) => void] {
   const [hash, setHash] = useState(() => window.location.hash.replace(/^#/, "") || "/");
@@ -36,16 +36,17 @@ interface Data {
   hotelBest: HotelBest[];
   profiles: HotelProfile[];
   plans: TripPlan[];
+  flights: TripFlight[];
 }
 
 const EMPTY: Data = {
-  prefs: null, watches: [], best: [], daily: [], alerts: [], lastRun: null, hotels: [], hotelBest: [], profiles: [], plans: [],
+  prefs: null, watches: [], best: [], daily: [], alerts: [], lastRun: null, hotels: [], hotelBest: [], profiles: [], plans: [], flights: [],
 };
 
 async function loadAll(): Promise<Data> {
   const db = supabase();
   const since = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
-  const [prefs, watches, best, daily, alerts, runs, hotels, hotelBest, profiles, plans] = await Promise.all([
+  const [prefs, watches, best, daily, alerts, runs, hotels, hotelBest, profiles, plans, flights] = await Promise.all([
     db.from("preferences").select("*").eq("id", 1).maybeSingle(),
     db.from("watches").select("*").order("created_at"),
     db.from("watch_best_current").select("*"),
@@ -56,6 +57,7 @@ async function loadAll(): Promise<Data> {
     db.from("hotel_best_current").select("*"),
     db.from("hotel_profiles").select("*"),
     db.from("trip_plans").select("*").order("start_date"),
+    db.from("trip_flight_times").select("*"),
   ]);
   return {
     prefs: must(prefs) as Preferences | null,
@@ -69,6 +71,7 @@ async function loadAll(): Promise<Data> {
     // Before the database update these tables don't exist yet; the rest of the app still works.
     profiles: (profiles.error ? [] : profiles.data) as HotelProfile[],
     plans: (plans.error ? [] : plans.data) as TripPlan[],
+    flights: (flights.error ? [] : flights.data) as TripFlight[],
   };
 }
 
@@ -156,6 +159,7 @@ export default function App() {
         hotels={data.hotels}
         hotelBest={data.hotelBest}
         profiles={data.profiles}
+        flights={data.flights}
         prefs={data.prefs}
         onCancel={() => history.back()}
         onSaved={async (id, note) => {
@@ -180,6 +184,7 @@ export default function App() {
         key={plan.id + plan.updated_at}
         plan={plan}
         prefs={data.prefs}
+        flight={data.flights.find((f) => f.watch_id === plan.trip_watch_id)}
         note={planNote?.id === plan.id ? planNote.note : null}
         onEdit={() => go(`/plan/${plan.id}/edit`)}
         onDeleted={async () => { await reload(); go("/plan"); }}
@@ -195,6 +200,7 @@ export default function App() {
         tripId={new URLSearchParams(query).get("trip") ?? undefined}
         watches={data.watches}
         best={data.best}
+        flights={data.flights}
         prefs={data.prefs}
         onCancel={() => history.back()}
         onSaved={async (id) => { await reload(); go(`/hotel/${id}`); }}
@@ -207,6 +213,7 @@ export default function App() {
         hotel={hotel}
         watches={data.watches}
         best={data.best}
+        flights={data.flights}
         prefs={data.prefs}
         onCancel={() => go(`/hotel/${hotel.id}`)}
         onSaved={async () => { await reload(); go(`/hotel/${hotel.id}`); }}

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { nameKey } from "../lib/booking";
 import { arrangeDays, cityGuide, datesBetween, findPlaces, geocode, KINDS, pointFromText, type Point } from "../lib/planner";
+import { capacityFromWindows, dayWindows, planDatesFromFlight, type TripFlight } from "../lib/stay";
 import { must, supabase } from "../lib/supabase";
 import type { BestCurrent, HotelBest, HotelProfile, HotelWatch, Preferences, TripPlan, Watch } from "../lib/types";
 import { cityFor } from "./HotelForm";
@@ -32,6 +33,8 @@ export async function buildPlan(
   radiusKm: number,
   kinds: string[],
   progress: (msg: string) => void,
+  flight?: TripFlight,
+  prefs?: Preferences | null,
 ): Promise<Partial<TripPlan> & { note: string | null }> {
   let base = f.base_point;
   let baseName = f.base_name;
@@ -60,7 +63,7 @@ export async function buildPlan(
     base_lon: base.lon,
     places,
     guide,
-    days: arrangeDays(base, places, dates, perDay),
+    days: arrangeDays(base, places, dates, perDay, flight && prefs ? capacityFromWindows(dayWindows(dates, flight, prefs), perDay, prefs) : undefined),
     note,
   };
 }
@@ -74,6 +77,7 @@ export function PlanForm({
   hotels,
   hotelBest,
   profiles,
+  flights = [],
   prefs,
   onSaved,
   onCancel,
@@ -86,6 +90,7 @@ export function PlanForm({
   hotels: HotelWatch[];
   hotelBest: HotelBest[];
   profiles: HotelProfile[];
+  flights?: TripFlight[];
   prefs: Preferences | null;
   onSaved: (id: string, note: string | null) => void;
   onCancel: () => void;
@@ -143,6 +148,14 @@ export function PlanForm({
       })),
     );
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // With a flight, the plan runs from the day you land to the day you leave for the airport.
+  const flight = f.trip_watch_id ? flights.find((x) => x.watch_id === f.trip_watch_id) : undefined;
+  useEffect(() => {
+    if (plan || !flight || !prefs) return;
+    const d = planDatesFromFlight(flight, prefs);
+    if (d) setF((x) => ({ ...x, start_date: d.start, end_date: d.end ?? x.end_date }));
+  }, [flight?.observation_id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Hotels to start from: followed or best ones from your watches, and your shortlist, for this city.
   const city = f.city.trim().toLowerCase();
@@ -209,6 +222,8 @@ export function PlanForm({
         radius,
         kinds,
         setBusy,
+        flight,
+        prefs,
       );
       const { note, ...fields } = built;
       // Remember where the hotel is, so the next plan doesn't look it up again.
@@ -243,6 +258,11 @@ export function PlanForm({
             <input className="input" type="date" value={f.end_date} onChange={(e) => set("end_date", e.target.value)} />
           </Field>
         </div>
+        {flight && (
+          <p className="hint -mt-2">
+            Arrival and departure days only get the hours left after landing and before leaving for the airport ({flight.booked ? "your booked flight" : "the cheapest fare now"}).
+          </p>
+        )}
         <Field label="Start each day from" hint="Your hotel, so the nearest places come first.">
           <select className="input" value={f.base} onChange={(e) => set("base", e.target.value)}>
             <option value={CENTRE}>The city centre</option>

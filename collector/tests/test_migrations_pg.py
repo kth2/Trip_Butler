@@ -272,3 +272,23 @@ def test_hotel_choice_and_plans(psql):
     psql(as_user(OWNER, f"delete from hotel_watches where id = '{hid}'"))
     assert psql(f"select hotel_watch_id is null from trip_plans where id = '{pid}'") == "t"
     assert psql("select count(*) from hotel_quotes") == "0"
+
+
+def test_trip_flight_times_best_then_booked(psql):
+    wid = psql("insert into watches (destination, origins) values ('RMQ', '{KUL}') returning id").splitlines()[0]
+    rid = psql("insert into collector_runs (source) values ('fli') returning id").splitlines()[0]
+    ids = []
+    for price, arrive in ((900, "2027-03-10 13:20"), (700, "2027-03-11 05:40")):
+        ids.append(psql(
+            f"insert into flight_observations (watch_id, run_id, source, origin, destination, trip_type, depart_date, return_date, "
+            f"adults, cabin, price, currency, arrive_time, return_depart_time) values ('{wid}', '{rid}', 'fli', 'KUL', 'RMQ', "
+            f"'round_trip', '2027-03-10', '2027-03-14', 1, 'economy', {price}, 'MYR', '{arrive}', '2027-03-15 01:30') returning id"
+        ).splitlines()[0])
+    row = json.loads(psql(f"select row_to_json(t) from trip_flight_times t where watch_id = '{wid}'"))
+    assert (row["observation_id"], row["booked"], row["arrive_time"]) == (int(ids[1]), False, "2027-03-11T05:40:00")
+    psql(f"update watches set booked_observation_id = {ids[0]}, booked_at = now() where id = '{wid}'")
+    row = json.loads(psql(f"select row_to_json(t) from trip_flight_times t where watch_id = '{wid}'"))
+    assert (row["observation_id"], row["booked"]) == (int(ids[0]), True)
+    assert psql(as_user(STRANGER, f"select count(*) from trip_flight_times")).splitlines()[-1] == "0"
+    prefs = json.loads(psql("select row_to_json(p) from preferences p"))
+    assert (prefs["stay_checkin_hour"], prefs["stay_checkout_hour"], prefs["stay_night_before_hour"], prefs["airport_buffer_minutes"]) == (15, 12, 6, 180)

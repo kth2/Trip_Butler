@@ -1,8 +1,8 @@
 /** Day-by-day planner: places near the hotel from OpenStreetMap, grouped into days.
  *
  * Everything here is free and needs no account: Nominatim finds the hotel or
- * city on the map, Overpass lists the places around it, Wikivoyage gives a
- * short guide. The grouping is fixed arithmetic so a plan never changes by
+ * city on the map, Wikipedia and OpenStreetMap (Overpass) list the places
+ * around it, Wikivoyage gives a short guide. The grouping is fixed arithmetic so a plan never changes by
  * itself: places are swept around the hotel like a clock hand, so each day
  * covers one side of town, then visited nearest first.
  */
@@ -257,9 +257,9 @@ export async function geocode(q: string, fetcher: typeof fetch = fetch): Promise
   return { lat: Number(j[0].lat), lon: Number(j[0].lon), label: j[0].display_name };
 }
 
-const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter"];
+const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter"];
 
-export async function findPlaces(base: Point, radiusKm: number, kinds: string[], fetcher: typeof fetch = fetch): Promise<Place[]> {
+async function overpassPlaces(base: Point, radiusKm: number, kinds: string[], fetcher: typeof fetch): Promise<Place[]> {
   const body = new URLSearchParams({ data: overpassQuery(base, radiusKm, kinds) });
   let last = "";
   for (const url of OVERPASS) {
@@ -269,12 +269,124 @@ export async function findPlaces(base: Point, radiusKm: number, kinds: string[],
         last = `${url.split("/")[2]} answered ${r.status}`;
         continue;
       }
-      return parseOverpass(await r.json(), base).slice(0, 80);
+      // A busy server can answer 200 with an HTML error page instead of JSON.
+      const json = await r.json().catch(() => null);
+      if (!json || !Array.isArray(json.elements)) {
+        last = `${url.split("/")[2]} is busy`;
+        continue;
+      }
+      const got = parseOverpass(json, base);
+      if (got.length) return got;
+      last = `${url.split("/")[2]} found nothing`;
     } catch (e) {
       last = (e as Error).message;
     }
   }
-  throw new Error(`Couldn't load places from OpenStreetMap (${last}). Try again in a minute.`);
+  throw new Error(last || "OpenStreetMap didn't answer");
+}
+
+/** What a Wikipedia description says a place is. Null for things that aren't
+ * places to visit (stations, schools, offices, districts, events…). */
+export function kindFromDescription(desc: string | null | undefined): string | null {
+  // Only what it is ("Temple"), not where ("in North District, Taichung").
+  const d = (desc ?? "").toLowerCase().split(/ (?:in|of|located|at|on|near) /)[0];
+  if (!d) return null;
+  if (/(railway|metro|bus|mrt|lrt) station|school|universit|college|hospital|district|township|government|agency|council|ministry|bureau|bank\b|office|residential|skyscraper|company|corporation|incident|explosion|fire\b|diocese|airport|road|highway|expressway|bridge|police|court|hotel|apartment|neighbourhood|neighborhood|village in|municipality|county|province|prefecture|ward\b|constituency|election|upcoming/.test(d))
+    return null;
+  if (/museum|gallery|art cent/.test(d)) return "museums";
+  if (/temple|shrine|church|cathedral|mosque|monastery|pagoda|basilica|synagogue/.test(d)) return "temples";
+  if (/zoo|aquarium|amusement|theme park|water park/.test(d)) return "family";
+  if (/market/.test(d)) return "markets";
+  if (/shopping|mall|department store|outlet/.test(d)) return "shopping";
+  if (/mountain|peak|beach|waterfall|lake|hot spring|island|cave|gorge|trail|forest/.test(d)) return "nature";
+  if (/park|garden/.test(d)) return "parks";
+  if (/viewpoint|observation|lookout|observatory/.test(d)) return "viewpoints";
+  if (/landmark|historic|heritage|former|monument|memorial|castle|palace|fort|tower|theat|opera|cultural|street|old town|square|residence|ruins|plaza|stadium/.test(d)) return "sights";
+  return null;
+}
+
+/** Places with an English Wikipedia article near the base: notable, named in English, always up. */
+export function parseWikipedia(json: unknown, base: Point, kinds: string[]): Place[] {
+  const pages = Object.values(
+    ((json as { query?: { pages?: Record<string, unknown> } })?.query?.pages ?? {}) as Record<
+      string,
+      { pageid: number; title: string; description?: string; coordinates?: { lat: number; lon: number }[] }
+    >,
+  );
+  const out: Place[] = [];
+  for (const p of pages) {
+    const c = p.coordinates?.[0];
+    const kind = kindFromDescription(p.description);
+    if (!c || !kind || !kinds.includes(kind)) continue;
+    const dist = distanceKm(base, c);
+    out.push({
+      id: `wiki/${p.pageid}`,
+      name: p.title.replace(/ \([^)]*\)$/, ""),
+      kind,
+      lat: c.lat,
+      lon: c.lon,
+      dist_km: Math.round(dist * 10) / 10,
+      wiki: `https://en.wikipedia.org/wiki/${encodeURIComponent(p.title.replace(/ /g, "_"))}`,
+      score: Math.round((8 - dist * 0.15) * 100) / 100,
+    });
+  }
+  return out;
+}
+
+async function wikipediaPlaces(base: Point, radiusKm: number, kinds: string[], fetcher: typeof fetch): Promise<Place[]> {
+  const q = new URLSearchParams({
+    action: "query",
+    format: "json",
+    origin: "*",
+    generator: "geosearch",
+    ggscoord: `${base.lat.toFixed(6)}|${base.lon.toFixed(6)}`,
+    ggsradius: String(Math.min(10000, Math.round(radiusKm * 1000))),
+    ggslimit: "300",
+    prop: "description|coordinates",
+    colimit: "max",
+  });
+  const r = await fetcher(`https://en.wikipedia.org/w/api.php?${q.toString()}`);
+  if (!r.ok) throw new Error(`Wikipedia answered ${r.status}`);
+  return parseWikipedia(await r.json(), base, kinds);
+}
+
+/** Merge two place lists: the same place from both sources (same name, or
+ * under 150 m apart with a shared word) is kept once, with the better score. */
+export function mergePlaces(a: Place[], b: Place[]): Place[] {
+  const out = [...a];
+  const words = (n: string) => new Set(n.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2));
+  for (const p of b) {
+    const i = out.findIndex(
+      (q) =>
+        q.name.toLowerCase() === p.name.toLowerCase() ||
+        (distanceKm(q, p) < 0.15 && [...words(q.name)].some((w) => words(p.name).has(w))),
+    );
+    if (i < 0) {
+      out.push(p);
+      continue;
+    }
+    const [hi, lo] = p.score > out[i].score ? [p, out[i]] : [out[i], p];
+    out[i] = {
+      ...hi,
+      local_name: hi.local_name ?? lo.local_name,
+      hours: hi.hours ?? lo.hours,
+      website: hi.website ?? lo.website,
+      wiki: hi.wiki ?? lo.wiki,
+    };
+  }
+  return out.sort((x, y) => y.score - x.score || x.dist_km - y.dist_km);
+}
+
+/** Places near the base from Wikipedia and OpenStreetMap together; one of them answering is enough. */
+export async function findPlaces(base: Point, radiusKm: number, kinds: string[], fetcher: typeof fetch = fetch): Promise<Place[]> {
+  const [wiki, osm] = await Promise.allSettled([
+    wikipediaPlaces(base, radiusKm, kinds, fetcher),
+    overpassPlaces(base, radiusKm, kinds, fetcher),
+  ]);
+  if (wiki.status === "rejected" && osm.status === "rejected")
+    throw new Error(`Couldn't load places (${(osm.reason as Error).message}). Try again in a minute.`);
+  const merged = mergePlaces(wiki.status === "fulfilled" ? wiki.value : [], osm.status === "fulfilled" ? osm.value : []);
+  return merged.slice(0, 80);
 }
 
 export interface Guide {

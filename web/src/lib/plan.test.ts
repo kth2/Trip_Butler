@@ -155,3 +155,52 @@ describe("planner", () => {
     expect(await cityGuide("X", missing)).toBeNull();
   });
 });
+
+describe("places from Wikipedia", () => {
+  it("keeps places to visit and drops stations, schools and offices", async () => {
+    const { kindFromDescription, parseWikipedia, mergePlaces } = await import("./planner");
+    expect(kindFromDescription("Museum in North, Taichung, Taiwan")).toBe("museums");
+    expect(kindFromDescription("Temple in North District, Taichung, Taiwan")).toBe("temples");
+    expect(kindFromDescription("Public market in Central, Taichung, Taiwan")).toBe("markets");
+    expect(kindFromDescription("Botanical garden in North, Taichung, Taiwan")).toBe("parks");
+    expect(kindFromDescription("Opera house in Taichung")).toBe("sights");
+    expect(kindFromDescription("Metro station in Taichung, Taiwan")).toBeNull();
+    expect(kindFromDescription("Railway station located in Taichung")).toBeNull();
+    expect(kindFromDescription("Residential skyscraper in Xitun, Taichung, Taiwan")).toBeNull();
+    expect(kindFromDescription("Hotel in Xitun, Taichung, Taiwan")).toBeNull();
+    expect(kindFromDescription(undefined)).toBeNull();
+    const json = {
+      query: {
+        pages: {
+          "1": { pageid: 1, title: "National Museum of Natural Science", description: "Museum in North, Taichung, Taiwan", coordinates: [{ lat: 24.1575, lon: 120.666 }] },
+          "2": { pageid: 2, title: "Taichung railway station", description: "Railway station located in Taichung", coordinates: [{ lat: 24.137, lon: 120.686 }] },
+          "3": { pageid: 3, title: "Taichung Park", description: "Park in North, Taichung, Taiwan" },
+          "4": { pageid: 4, title: "Taichung Confucian Temple", description: "Temple in North, Taichung, Taiwan", coordinates: [{ lat: 24.153, lon: 120.686 }] },
+        },
+      },
+    };
+    const wiki = parseWikipedia(json, BASE, ["museums", "sights"]);
+    expect(wiki.map((p) => p.name)).toEqual(["National Museum of Natural Science"]);
+    expect(wiki[0].wiki).toBe("https://en.wikipedia.org/wiki/National_Museum_of_Natural_Science");
+    // The same museum from OpenStreetMap is kept once.
+    const osm = [{ ...place("way/2", 24.1576, 120.6661), name: "National Museum of Natural Science", hours: "Tu-Su 09:00-17:00" }, place("node/9", 24.2, 120.7)];
+    const merged = mergePlaces(wiki, osm);
+    expect(merged.length).toBe(2);
+    expect(merged[0].id).toBe("wiki/1");
+    expect(merged[0].hours).toBe("Tu-Su 09:00-17:00");
+  });
+  it("still finds places when one source is down", async () => {
+    const { findPlaces } = await import("./planner");
+    const f = (async (url: string) => {
+      if (url.includes("wikipedia"))
+        return {
+          ok: true,
+          json: async () => ({ query: { pages: { "1": { pageid: 1, title: "A Museum", description: "Museum in X", coordinates: [{ lat: 24.15, lon: 120.67 }] } } } }),
+        };
+      return { ok: true, json: async () => Promise.reject(new Error("HTML")) };
+    }) as unknown as typeof fetch;
+    expect((await findPlaces(BASE, 5, ["museums"], f)).map((p) => p.name)).toEqual(["A Museum"]);
+    const down = (async () => ({ ok: false, status: 502 })) as unknown as typeof fetch;
+    await expect(findPlaces(BASE, 5, ["museums"], down)).rejects.toThrow(/Couldn't load places/);
+  });
+});

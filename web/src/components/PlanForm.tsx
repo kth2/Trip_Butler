@@ -1,0 +1,330 @@
+import { useEffect, useState } from "react";
+import { nameKey } from "../lib/booking";
+import { arrangeDays, cityGuide, datesBetween, findPlaces, geocode, KINDS, pointFromText, type Point } from "../lib/planner";
+import { must, supabase } from "../lib/supabase";
+import type { BestCurrent, HotelBest, HotelProfile, HotelWatch, Preferences, TripPlan, Watch } from "../lib/types";
+import { cityFor } from "./HotelForm";
+import { saveProfile } from "./HotelLinks";
+import { routeLabel } from "./Radar";
+import { ErrorBox, Field, Section } from "./ui";
+
+const CENTRE = "__centre__";
+const OTHER = "__other__";
+
+interface Form {
+  name: string;
+  city: string;
+  start_date: string;
+  end_date: string;
+  base: string; // a hotel name, CENTRE or OTHER
+  other: string; // typed hotel name or a pasted map link
+  trip_watch_id: string;
+  hotel_watch_id: string;
+  stops_per_day: string;
+  radius_km: string;
+  kinds: string[] | null; // null = Settings
+}
+
+/** Build a plan: find the base on the map, the places around it, a short guide, then spread places over the days. */
+export async function buildPlan(
+  f: { city: string; start_date: string; end_date: string; base_name: string | null; base_point: Point | null },
+  perDay: number,
+  radiusKm: number,
+  kinds: string[],
+  progress: (msg: string) => void,
+): Promise<Partial<TripPlan> & { note: string | null }> {
+  let base = f.base_point;
+  let baseName = f.base_name;
+  let note: string | null = null;
+  if (!base && baseName) {
+    progress(`Finding ${baseName} on the map…`);
+    const g = await geocode(`${baseName}, ${f.city}`).catch(() => null);
+    if (g) base = g;
+    else note = `Couldn't find "${baseName}" on the map, so days start from the centre of ${f.city}. Edit the plan and paste a Google Maps link of the hotel to fix this.`;
+  }
+  if (!base) {
+    progress(`Finding ${f.city} on the map…`);
+    const g = await geocode(f.city);
+    if (!g) throw new Error(`Couldn't find "${f.city}" on the map. Try the city's English name.`);
+    base = g;
+    if (!baseName || note) baseName = `${f.city} centre`;
+  }
+  progress("Looking for places to visit nearby…");
+  const places = await findPlaces(base, radiusKm, kinds);
+  progress("Getting a short guide…");
+  const guide = await cityGuide(f.city).catch(() => null);
+  const dates = datesBetween(f.start_date, f.end_date);
+  return {
+    base_name: baseName,
+    base_lat: base.lat,
+    base_lon: base.lon,
+    places,
+    guide,
+    days: arrangeDays(base, places, dates, perDay),
+    note,
+  };
+}
+
+export function PlanForm({
+  plan,
+  tripId,
+  hotelId,
+  watches,
+  best,
+  hotels,
+  hotelBest,
+  profiles,
+  prefs,
+  onSaved,
+  onCancel,
+}: {
+  plan?: TripPlan;
+  tripId?: string;
+  hotelId?: string;
+  watches: Watch[];
+  best: BestCurrent[];
+  hotels: HotelWatch[];
+  hotelBest: HotelBest[];
+  profiles: HotelProfile[];
+  prefs: Preferences | null;
+  onSaved: (id: string, note: string | null) => void;
+  onCancel: () => void;
+}) {
+  const [f, setF] = useState<Form>(() => ({
+    name: plan?.name ?? "",
+    city: plan?.city ?? "",
+    start_date: plan?.start_date ?? "",
+    end_date: plan?.end_date ?? "",
+    base: plan ? (plan.base_name && !plan.base_name.endsWith(" centre") ? plan.base_name : CENTRE) : CENTRE,
+    other: "",
+    trip_watch_id: plan?.trip_watch_id ?? tripId ?? "",
+    hotel_watch_id: plan?.hotel_watch_id ?? hotelId ?? "",
+    stops_per_day: plan?.stops_per_day ? String(plan.stops_per_day) : "",
+    radius_km: plan?.radius_km ? String(plan.radius_km) : "",
+    kinds: plan?.kinds ?? null,
+  }));
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }));
+
+  const hotelName = (h: HotelWatch) => hotelBest.find((b) => b.hotel_watch_id === h.id && h.hotel_query)?.hotel_name ?? h.hotel_query;
+
+  // Start from the hotel or trip this plan was opened from.
+  useEffect(() => {
+    if (plan) return;
+    const h = hotels.find((x) => x.id === hotelId);
+    if (h) {
+      const name = hotelName(h) ?? hotelBest.find((b) => b.hotel_watch_id === h.id)?.hotel_name ?? null;
+      setF((x) => ({
+        ...x,
+        city: h.city,
+        start_date: h.checkin,
+        end_date: h.checkout,
+        base: name ?? CENTRE,
+        trip_watch_id: x.trip_watch_id || h.trip_watch_id || "",
+        name: h.name ?? "",
+      }));
+      return;
+    }
+    const w = watches.find((x) => x.id === tripId);
+    if (!w) return;
+    const b = best.find((x) => x.watch_id === tripId);
+    const tripHotels = hotels.filter((x) => x.trip_watch_id === tripId);
+    const stay = tripHotels.find((x) => x.booked_at) ?? tripHotels[0];
+    cityFor(w.destination).then((city) =>
+      setF((x) => ({
+        ...x,
+        city: x.city || stay?.city || city,
+        start_date: x.start_date || stay?.checkin || b?.depart_date || w.depart_from || "",
+        end_date: x.end_date || stay?.checkout || b?.return_date || b?.depart_date || "",
+        hotel_watch_id: x.hotel_watch_id || stay?.id || "",
+        base: stay ? (hotelName(stay) ?? hotelBest.find((hb) => hb.hotel_watch_id === stay.id)?.hotel_name ?? CENTRE) : CENTRE,
+        name: x.name || w.name || "",
+      })),
+    );
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Hotels to start from: followed or best ones from your watches, and your shortlist, for this city.
+  const city = f.city.trim().toLowerCase();
+  const options = Array.from(
+    new Set(
+      [
+        ...hotels
+          .filter((h) => !city || h.city.toLowerCase() === city)
+          .map((h) => hotelName(h) ?? hotelBest.find((b) => b.hotel_watch_id === h.id)?.hotel_name),
+        ...profiles.filter((p) => p.shortlisted && (!city || (p.city ?? "").toLowerCase() === city)).map((p) => p.hotel_name),
+        f.base !== CENTRE && f.base !== OTHER ? f.base : null,
+      ].filter(Boolean) as string[],
+    ),
+  );
+
+  const perDay = Number(f.stops_per_day) || prefs?.plan_stops_per_day || 4;
+  const radius = Number(f.radius_km) || prefs?.plan_radius_km || 8;
+  const kinds = f.kinds ?? prefs?.plan_kinds ?? ["sights", "museums", "viewpoints", "parks", "markets", "temples"];
+
+  const save = async () => {
+    setError(null);
+    if (f.city.trim().length < 2) return setError("Type the city or area.");
+    if (!f.start_date || !f.end_date || f.end_date < f.start_date) return setError("Pick the first and last day, last on or after first.");
+    if (datesBetween(f.start_date, f.end_date).length > 31) return setError("Plans can be up to 31 days.");
+    if (!kinds.length) return setError("Pick at least one kind of place.");
+    const typed = f.base === OTHER ? f.other.trim() : "";
+    const point = typed ? pointFromText(typed) : null;
+    const baseName = f.base === CENTRE ? null : f.base === OTHER ? (point ? "Your hotel" : typed || null) : f.base;
+    const profile = baseName ? profiles.find((p) => p.name_key === nameKey(baseName)) : undefined;
+    const basePoint = point ?? (profile?.lat !== null && profile?.lat !== undefined && profile.lon !== null ? { lat: profile.lat, lon: profile.lon } : null);
+    const row = {
+      name: f.name.trim() || null,
+      city: f.city.trim(),
+      start_date: f.start_date,
+      end_date: f.end_date,
+      trip_watch_id: f.trip_watch_id || null,
+      hotel_watch_id: f.hotel_watch_id || null,
+      stops_per_day: f.stops_per_day ? Number(f.stops_per_day) : null,
+      radius_km: f.radius_km ? Number(f.radius_km) : null,
+      kinds: f.kinds,
+      updated_at: new Date().toISOString(),
+    };
+    const unchanged =
+      plan &&
+      plan.city === row.city &&
+      plan.start_date === row.start_date &&
+      plan.end_date === row.end_date &&
+      (plan.stops_per_day ?? null) === row.stops_per_day &&
+      (plan.radius_km ?? null) === row.radius_km &&
+      JSON.stringify(plan.kinds ?? null) === JSON.stringify(row.kinds) &&
+      f.base !== OTHER &&
+      (f.base === CENTRE ? !plan.base_name || plan.base_name.endsWith(" centre") : plan.base_name === f.base);
+    if (plan && !unchanged && !confirm("This finds places again and rearranges the days. Changes you made to the days are replaced. Go ahead?")) return;
+    setBusy("Saving…");
+    try {
+      if (plan && unchanged) {
+        must(await supabase().from("trip_plans").update(row).eq("id", plan.id));
+        onSaved(plan.id, null);
+        return;
+      }
+      const built = await buildPlan(
+        { city: row.city, start_date: row.start_date, end_date: row.end_date, base_name: baseName, base_point: basePoint },
+        perDay,
+        radius,
+        kinds,
+        setBusy,
+      );
+      const { note, ...fields } = built;
+      // Remember where the hotel is, so the next plan doesn't look it up again.
+      if (baseName && baseName !== "Your hotel" && !note && fields.base_lat !== undefined && !profile?.lat) {
+        await saveProfile(baseName, row.city, { lat: fields.base_lat, lon: fields.base_lon }).catch(() => undefined);
+      }
+      setBusy("Saving…");
+      let id = plan?.id;
+      if (plan) must(await supabase().from("trip_plans").update({ ...row, ...fields }).eq("id", plan.id));
+      else id = (must(await supabase().from("trip_plans").insert({ ...row, ...fields }).select("id").single()) as { id: string }).id;
+      onSaved(id!, note);
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      <Section title={plan ? "Edit plan" : "Plan the days"} note="Places come from OpenStreetMap around your hotel, grouped into days by area. You can change everything after.">
+        <Field label="City or area">
+          <input className="input" placeholder="e.g. Taichung" value={f.city} onChange={(e) => set("city", e.target.value)} />
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="First day">
+            <input className="input" type="date" value={f.start_date} onChange={(e) => set("start_date", e.target.value)} />
+          </Field>
+          <Field
+            label="Last day"
+            hint={f.start_date && f.end_date && f.end_date >= f.start_date ? `${datesBetween(f.start_date, f.end_date).length} days` : undefined}
+          >
+            <input className="input" type="date" value={f.end_date} onChange={(e) => set("end_date", e.target.value)} />
+          </Field>
+        </div>
+        <Field label="Start each day from" hint="Your hotel, so the nearest places come first.">
+          <select className="input" value={f.base} onChange={(e) => set("base", e.target.value)}>
+            <option value={CENTRE}>The city centre</option>
+            {options.map((o) => (
+              <option key={o} value={o}>
+                {o}
+              </option>
+            ))}
+            <option value={OTHER}>Another hotel or a map link…</option>
+          </select>
+        </Field>
+        {f.base === OTHER && (
+          <Field label="Hotel name or Google Maps link" hint="A pasted map link is the most exact.">
+            <input className="input" placeholder="e.g. Star Hostel Taichung Parklane" value={f.other} onChange={(e) => set("other", e.target.value)} />
+          </Field>
+        )}
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Places a day" hint="Arrival and departure days get half.">
+            <select className="input" value={f.stops_per_day} onChange={(e) => set("stops_per_day", e.target.value)}>
+              <option value="">My default ({prefs?.plan_stops_per_day ?? 4})</option>
+              {[2, 3, 4, 5, 6, 8].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="How far to look">
+            <select className="input" value={f.radius_km} onChange={(e) => set("radius_km", e.target.value)}>
+              <option value="">My default ({prefs?.plan_radius_km ?? 8} km)</option>
+              {[3, 5, 8, 12, 20, 35].map((n) => (
+                <option key={n} value={n}>
+                  {n} km
+                </option>
+              ))}
+            </select>
+          </Field>
+        </div>
+        <Field label="Kinds of places" hint={f.kinds ? undefined : "Following Settings. Tap to choose for this plan."}>
+          <div className="flex flex-wrap gap-2">
+            {Object.entries(KINDS).map(([k, v]) => {
+              const on = kinds.includes(k);
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  className={`chip ${on ? "bg-brand-700 text-white ring-brand-700" : "ring-slate-200 dark:ring-slate-700"}`}
+                  onClick={() => set("kinds", on ? kinds.filter((x) => x !== k) : [...kinds, k])}
+                >
+                  {v.label}
+                </button>
+              );
+            })}
+          </div>
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Name (optional)">
+            <input className="input" placeholder="e.g. Taichung in March" value={f.name} onChange={(e) => set("name", e.target.value)} />
+          </Field>
+          <Field label="Part of a trip">
+            <select className="input" value={f.trip_watch_id} onChange={(e) => set("trip_watch_id", e.target.value)}>
+              <option value="">Not linked</option>
+              {watches.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name ? `${w.name} · ` : ""}
+                  {routeLabel(w, prefs)}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </div>
+      </Section>
+      <ErrorBox error={error} />
+      {busy && <p className="hint text-center">{busy}</p>}
+      <div className="grid grid-cols-2 gap-2">
+        <button className="btn-ghost" onClick={onCancel} disabled={!!busy}>
+          Cancel
+        </button>
+        <button className="btn-primary" onClick={save} disabled={!!busy}>
+          {busy ? "Working…" : plan ? "Save" : "Make the plan"}
+        </button>
+      </div>
+    </div>
+  );
+}

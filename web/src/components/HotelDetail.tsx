@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
+import { nameKey } from "../lib/booking";
 import { day, money } from "../lib/format";
 import { must, supabase } from "../lib/supabase";
-import type { HotelBest, HotelDaily, HotelObservation, HotelWatch, Preferences, Watch } from "../lib/types";
+import type { HotelBest, HotelDaily, HotelObservation, HotelProfile, HotelWatch, Preferences, Watch } from "../lib/types";
+import { findProfile, HotelLinks } from "./HotelLinks";
+import { HotelQuotes } from "./HotelQuotes";
 import { PriceChart } from "./PriceChart";
 import { routeLabel } from "./Radar";
 import { ErrorBox, Section, Spinner, VerdictBadge } from "./ui";
@@ -26,6 +29,7 @@ export function HotelDetail({
   best,
   trip,
   prefs,
+  profiles,
   onEdit,
   onChanged,
   onDeleted,
@@ -34,6 +38,7 @@ export function HotelDetail({
   best: HotelBest | undefined;
   trip: Watch | undefined;
   prefs: Preferences | null;
+  profiles: HotelProfile[];
   onEdit: () => void;
   onChanged: () => void;
   onDeleted: () => void;
@@ -42,6 +47,7 @@ export function HotelDetail({
   const [list, setList] = useState<HotelObservation[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [openRow, setOpenRow] = useState<number | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -105,6 +111,44 @@ export function HotelDetail({
     await update({ active: false, booked_at: new Date().toISOString(), booked_price: paid.trim() && n > 0 ? n : null });
   };
 
+  const guests = hotel.adults ?? (prefs ? prefs.adults + prefs.children : 1);
+  const stayFor = (name: string | null) => ({
+    hotel: name,
+    city: hotel.city,
+    checkin: hotel.checkin,
+    checkout: hotel.checkout,
+    adults: guests,
+    rooms: hotel.rooms,
+  });
+
+  /** Start a watch for one hotel from the list, same dates and trip. */
+  const follow = async (name: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const row = {
+        city: hotel.city,
+        checkin: hotel.checkin,
+        checkout: hotel.checkout,
+        adults: hotel.adults,
+        rooms: hotel.rooms,
+        hotel_query: name,
+        trip_watch_id: hotel.trip_watch_id,
+        name: hotel.name,
+        check_interval_hours: hotel.check_interval_hours,
+        budget_night_myr: hotel.budget_night_myr,
+        next_check_at: new Date().toISOString(),
+      };
+      const created = must(await supabase().from("hotel_watches").insert(row).select("id").single()) as { id: string };
+      onChanged();
+      window.location.hash = `/hotel/${created.id}`;
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   // Rate used for the best one, to show the rest of the list in RM too.
   const rate = best?.total_myr && best.price_total ? Number(best.total_myr) / Number(best.price_total) : null;
   const inMyr = (o: { price_total: number; currency: string }) =>
@@ -116,6 +160,16 @@ export function HotelDetail({
     currency: "MYR",
     fares: d.checks,
   }));
+  /** Google's cheapest price in RM for one hotel from the last check, for comparing your own prices. */
+  const googleFor = (name: string) => {
+    const k = nameKey(name);
+    if (best && nameKey(best.hotel_name) === k) return { seller: best.seller_name, total_myr: best.total_myr };
+    const o = list.find((x) => nameKey(x.hotel_name) === k);
+    return o ? { seller: null, total_myr: inMyr(o) } : null;
+  };
+  const focusName = best?.hotel_name ?? hotel.hotel_query ?? null;
+  const officialSeller = best?.sellers?.find((x) => x.is_hotel);
+  const quoteNames = Array.from(new Set([...(hotel.hotel_query ? [best?.hotel_name ?? hotel.hotel_query] : []), ...list.map((o) => o.hotel_name)])).filter(Boolean) as string[];
   const budgetStay = hotel.budget_night_myr && best ? Number(hotel.budget_night_myr) * best.nights : null;
 
   return (
@@ -204,25 +258,47 @@ export function HotelDetail({
         )}
       </div>
 
+      <Section
+        title={focusName ? "Book or compare elsewhere" : "Search booking sites"}
+        note={focusName ? `${focusName}, your dates and ${guests} guest${guests === 1 ? "" : "s"}, already filled in.` : `Hotels in ${hotel.city} for your dates.`}
+      >
+        <HotelLinks
+          key={focusName ?? "city"}
+          stay={stayFor(focusName)}
+          prefs={prefs}
+          profile={findProfile(profiles, focusName)}
+          officialFromGoogle={officialSeller ? { url: officialSeller.url, price: money(officialSeller.price, officialSeller.currency ?? best?.currency) } : null}
+          onChanged={onChanged}
+        />
+      </Section>
+
+      <HotelQuotes hotel={hotel} hotelNames={quoteNames} google={googleFor} />
+
       <Section title="Cheapest stay per day" note="Lowest matching total for your dates on each day it was checked, in RM.">
         {daily === null ? <Spinner /> : <PriceChart daily={chart} budget={budgetStay} />}
       </Section>
 
       {list.length > 0 && (
-        <Section title="Hotels from the last check" note="Matching your stars and rating. Tap a price to see every seller.">
+        <Section title="Hotels from the last check" note="Matching your stars and rating. Tap a hotel to shortlist it, follow its price or book it elsewhere; tap a price to see every seller on Google.">
           <ul className="divide-y divide-slate-100 dark:divide-slate-800">
             {list.slice(0, 15).map((o) => {
               const myr = inMyr(o);
+              const prof = findProfile(profiles, o.hotel_name);
+              const isOpen = openRow === o.id;
               return (
-                <li key={o.id} className="flex items-center justify-between gap-3 py-2">
-                  <div className="min-w-0 text-sm">
-                    <div className="truncate font-medium">{o.hotel_name}</div>
+                <li key={o.id} className="py-2">
+                <div className="flex items-center justify-between gap-3">
+                  <button className="min-w-0 text-left text-sm" onClick={() => setOpenRow(isOpen ? null : o.id)}>
+                    <div className="truncate font-medium">
+                      {prof?.shortlisted ? "★ " : ""}
+                      {o.hotel_name}
+                    </div>
                     <div className="hint truncate">
                       {[o.stars ? `${o.stars}★` : null, o.rating ? `${o.rating} (${o.reviews ?? 0})` : null, o.deal]
                         .filter(Boolean)
                         .join(" · ")}
                     </div>
-                  </div>
+                  </button>
                   <a
                     className="shrink-0 text-right font-semibold text-brand-700 dark:text-brand-500"
                     href={o.page_url ?? "#"}
@@ -231,6 +307,17 @@ export function HotelDetail({
                   >
                     {myr !== null ? money(myr) : money(o.price_total, o.currency)}
                   </a>
+                </div>
+                {isOpen && (
+                  <div className="mt-2 space-y-2">
+                    <HotelLinks stay={stayFor(o.hotel_name)} prefs={prefs} profile={prof} onChanged={onChanged} />
+                    {!(hotel.hotel_query && nameKey(o.hotel_name).includes(nameKey(hotel.hotel_query))) && (
+                      <button className="btn-ghost w-full text-sm" disabled={busy} onClick={() => follow(o.hotel_name)}>
+                        Follow this hotel's price
+                      </button>
+                    )}
+                  </div>
+                )}
                 </li>
               );
             })}
@@ -267,6 +354,9 @@ export function HotelDetail({
           Mark as booked
         </button>
       )}
+      <a className="btn-ghost w-full" href={`#/plan/new?hotel=${hotel.id}`}>
+        Plan the days from this hotel
+      </a>
     </div>
   );
 }

@@ -1,3 +1,6 @@
+import type { BookingSite } from "./booking";
+import type { Guide, Place, PlanDay } from "./planner";
+
 export type Cabin = "economy" | "premium_economy" | "business" | "first";
 export type MaxStops = "any" | "non_stop" | "one_stop" | "two_stops";
 export type Baggage = "carry_on" | "checked";
@@ -38,6 +41,10 @@ export interface Preferences {
   alerts_enabled: boolean;
   airlines_only: string[];
   airlines_blocked: string[];
+  booking_sites?: BookingSite[];
+  plan_stops_per_day?: number;
+  plan_radius_km?: number;
+  plan_kinds?: string[];
 }
 
 export interface Watch {
@@ -297,4 +304,51 @@ export interface HotelDaily {
   day_myt: string;
   min_total_myr: number;
   checks: number;
+}
+
+export interface HotelProfile {
+  id: string;
+  name_key: string;
+  hotel_name: string;
+  city: string | null;
+  official_url: string | null;
+  shortlisted: boolean;
+  note: string | null;
+  lat: number | null;
+  lon: number | null;
+}
+
+export interface HotelQuote {
+  id: number;
+  created_at: string;
+  hotel_watch_id: string | null;
+  hotel_name: string;
+  seller: string;
+  price_total: number;
+  currency: string;
+  total_myr: number | null;
+  fx_rate: number | null;
+  url: string | null;
+  note: string | null;
+}
+
+export interface TripPlan {
+  id: string;
+  created_at: string;
+  updated_at: string;
+  name: string | null;
+  trip_watch_id: string | null;
+  hotel_watch_id: string | null;
+  city: string;
+  start_date: string;
+  end_date: string;
+  base_name: string | null;
+  base_lat: number | null;
+  base_lon: number | null;
+  stops_per_day: number | null;
+  radius_km: number | null;
+  kinds: string[] | null;
+  places: Place[];
+  days: PlanDay[];
+  guide: Guide | null;
 }

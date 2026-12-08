@@ -171,6 +171,9 @@ export function WatchDetail({
             Watch hotels for this trip
           </button>
         )}
+        <a className="btn-ghost w-full" href={`#/plan/new?trip=${watch.id}`}>
+          Plan the days
+        </a>
       </Section>
 
       <Section title="Cheapest price per day" note="Lowest fare found on each day the radar checked.">

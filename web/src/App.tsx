@@ -5,13 +5,15 @@ import { Connect, NotOwner, SignIn } from "./components/Auth";
 import { Explore } from "./components/Explore";
 import { HotelDetail } from "./components/HotelDetail";
 import { HotelForm } from "./components/HotelForm";
+import { PlanDetail, Plans } from "./components/PlanDetail";
+import { PlanForm } from "./components/PlanForm";
 import { Radar } from "./components/Radar";
 import { Settings } from "./components/Settings";
 import { ErrorBox, Spinner } from "./components/ui";
 import { WatchDetail } from "./components/WatchDetail";
 import { WatchForm } from "./components/WatchForm";
 import { connection, must, supabase } from "./lib/supabase";
-import type { Alert, BestCurrent, CollectorRun, DailyPrice, HotelBest, HotelWatch, Preferences, Watch } from "./lib/types";
+import type { Alert, BestCurrent, CollectorRun, DailyPrice, HotelBest, HotelProfile, HotelWatch, Preferences, TripPlan, Watch } from "./lib/types";
 
 function useHash(): [string, (h: string) => void] {
   const [hash, setHash] = useState(() => window.location.hash.replace(/^#/, "") || "/");
@@ -32,14 +34,18 @@ interface Data {
   lastRun: CollectorRun | null;
   hotels: HotelWatch[];
   hotelBest: HotelBest[];
+  profiles: HotelProfile[];
+  plans: TripPlan[];
 }
 
-const EMPTY: Data = { prefs: null, watches: [], best: [], daily: [], alerts: [], lastRun: null, hotels: [], hotelBest: [] };
+const EMPTY: Data = {
+  prefs: null, watches: [], best: [], daily: [], alerts: [], lastRun: null, hotels: [], hotelBest: [], profiles: [], plans: [],
+};
 
 async function loadAll(): Promise<Data> {
   const db = supabase();
   const since = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
-  const [prefs, watches, best, daily, alerts, runs, hotels, hotelBest] = await Promise.all([
+  const [prefs, watches, best, daily, alerts, runs, hotels, hotelBest, profiles, plans] = await Promise.all([
     db.from("preferences").select("*").eq("id", 1).maybeSingle(),
     db.from("watches").select("*").order("created_at"),
     db.from("watch_best_current").select("*"),
@@ -48,6 +54,8 @@ async function loadAll(): Promise<Data> {
     db.from("collector_runs").select("*").order("started_at", { ascending: false }).limit(1),
     db.from("hotel_watches").select("*").order("checkin"),
     db.from("hotel_best_current").select("*"),
+    db.from("hotel_profiles").select("*"),
+    db.from("trip_plans").select("*").order("start_date"),
   ]);
   return {
     prefs: must(prefs) as Preferences | null,
@@ -58,6 +66,9 @@ async function loadAll(): Promise<Data> {
     lastRun: ((must(runs) as CollectorRun[]) ?? [])[0] ?? null,
     hotels: must(hotels) as HotelWatch[],
     hotelBest: must(hotelBest) as HotelBest[],
+    // Before the database update these tables don't exist yet; the rest of the app still works.
+    profiles: (profiles.error ? [] : profiles.data) as HotelProfile[],
+    plans: (plans.error ? [] : plans.data) as TripPlan[],
   };
 }
 
@@ -69,6 +80,7 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hash, go] = useHash();
+  const [planNote, setPlanNote] = useState<{ id: string; note: string | null } | null>(null);
 
   useEffect(() => {
     if (!connected) return;
@@ -126,12 +138,57 @@ export default function App() {
   const parts = path.split("/").filter(Boolean);
   const hotel = parts[0] === "hotel" ? data.hotels.find((h) => h.id === parts[1]) : undefined;
   const tab = parts[0] ?? "radar";
+  const plan = parts[0] === "plan" ? data.plans.find((p) => p.id === parts[1]) : undefined;
   const watch = parts[0] === "watch" ? data.watches.find((w) => w.id === parts[1]) : undefined;
   const unread = data.alerts.filter((a) => !a.dismissed_at).length;
 
   let title = "Flight radar";
   let screen: React.ReactNode;
-  if (parts[0] === "hotel" && parts[1] === "new") {
+  const planForm = (p?: TripPlan) => {
+    const q = new URLSearchParams(query);
+    return (
+      <PlanForm
+        plan={p}
+        tripId={q.get("trip") ?? undefined}
+        hotelId={q.get("hotel") ?? undefined}
+        watches={data.watches}
+        best={data.best}
+        hotels={data.hotels}
+        hotelBest={data.hotelBest}
+        profiles={data.profiles}
+        prefs={data.prefs}
+        onCancel={() => history.back()}
+        onSaved={async (id, note) => {
+          setPlanNote({ id, note });
+          await reload();
+          if (p) history.back();
+          else window.location.replace(`#/plan/${id}`);
+        }}
+      />
+    );
+  };
+  if (parts[0] === "plan" && parts[1] === "new") {
+    title = "New plan";
+    screen = planForm();
+  } else if (plan && parts[2] === "edit") {
+    title = "Edit plan";
+    screen = planForm(plan);
+  } else if (plan) {
+    title = "Plan";
+    screen = (
+      <PlanDetail
+        key={plan.id + plan.updated_at}
+        plan={plan}
+        prefs={data.prefs}
+        note={planNote?.id === plan.id ? planNote.note : null}
+        onEdit={() => go(`/plan/${plan.id}/edit`)}
+        onDeleted={async () => { await reload(); go("/plan"); }}
+      />
+    );
+  } else if (tab === "plan") {
+    title = "Day plans";
+    screen = <Plans plans={data.plans} onOpen={(id) => go(`/plan/${id}`)} onAdd={() => go("/plan/new")} />;
+  } else if (parts[0] === "hotel" && parts[1] === "new") {
     title = "Watch hotels";
     screen = (
       <HotelForm
@@ -164,6 +221,7 @@ export default function App() {
         best={data.hotelBest.find((b) => b.hotel_watch_id === hotel.id)}
         trip={data.watches.find((w) => w.id === hotel.trip_watch_id)}
         prefs={data.prefs}
+        profiles={data.profiles}
         onEdit={() => go(`/hotel/${hotel.id}/edit`)}
         onChanged={reload}
         onDeleted={async () => { await reload(); go("/"); }}
@@ -226,7 +284,7 @@ export default function App() {
   }
 
   const NavItem = ({ to, label, icon, badge }: { to: string; label: string; icon: string; badge?: number }) => {
-    const active = to === "/" ? !["alerts", "settings", "explore"].includes(tab) : tab === to.slice(1);
+    const active = to === "/" ? !["alerts", "settings", "explore", "plan"].includes(tab) : tab === to.slice(1);
     return (
       <a
         href={`#${to}`}
@@ -245,7 +303,7 @@ export default function App() {
     );
   };
 
-  const isRoot = !parts[0] || ["alerts", "settings", "radar", "explore"].includes(parts[0]);
+  const isRoot = !parts[0] || ["alerts", "settings", "radar", "explore"].includes(parts[0]) || (parts[0] === "plan" && !parts[1]);
   return (
     <div className="mx-auto min-h-screen max-w-xl pb-24">
       <header className="sticky top-0 z-20 flex items-center gap-2 bg-slate-50/90 px-4 pb-2 pt-[max(env(safe-area-inset-top),0.75rem)] backdrop-blur dark:bg-[#0b1220]/90">
@@ -256,7 +314,7 @@ export default function App() {
         )}
         <h1 className="flex-1 text-xl font-bold">{title}</h1>
         {loading && <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-brand-600" />}
-        {tab !== "settings" && tab !== "explore" && parts[0] !== "new" && parts[0] !== "hotel" && !parts[2] && (
+        {tab !== "settings" && tab !== "explore" && parts[0] !== "new" && parts[0] !== "hotel" && parts[0] !== "plan" && !parts[2] && (
           <button className="btn-primary px-3 py-1.5 text-sm" onClick={() => go("/new")}>
             + Route
           </button>
@@ -270,6 +328,7 @@ export default function App() {
         <div className="mx-auto flex max-w-xl">
           <NavItem to="/" label="Radar" icon="◎" />
           <NavItem to="/explore" label="Explore" icon="✈︎" />
+          <NavItem to="/plan" label="Plans" icon="🗺︎" />
           <NavItem to="/alerts" label="Alerts" icon="🔔" badge={unread} />
           <NavItem to="/settings" label="Settings" icon="⚙︎" />
         </div>

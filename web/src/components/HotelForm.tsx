@@ -22,7 +22,7 @@ interface Form {
 const s = (v: unknown) => (v === null || v === undefined ? "" : String(v));
 
 /** City for an airport code, from the airports table ("NRT" -> "Narita", "BKK" -> "Bangkok"). */
-async function cityFor(code: string | null): Promise<string> {
+export async function cityFor(code: string | null): Promise<string> {
   if (!code) return "";
   const { data } = await supabase().from("airports").select("municipality,name").eq("iata_code", code).maybeSingle();
   const row = data as { municipality: string | null; name: string } | null;

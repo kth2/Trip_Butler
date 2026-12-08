@@ -1,0 +1,308 @@
+/** Day-by-day planner: places near the hotel from OpenStreetMap, grouped into days.
+ *
+ * Everything here is free and needs no account: Nominatim finds the hotel or
+ * city on the map, Overpass lists the places around it, Wikivoyage gives a
+ * short guide. The grouping is fixed arithmetic so a plan never changes by
+ * itself: places are swept around the hotel like a clock hand, so each day
+ * covers one side of town, then visited nearest first.
+ */
+
+export interface Place {
+  id: string; // "node/123"
+  name: string;
+  local_name?: string | null;
+  kind: string;
+  lat: number;
+  lon: number;
+  dist_km: number;
+  wiki?: string | null; // Wikipedia link
+  website?: string | null;
+  hours?: string | null;
+  score: number;
+}
+
+export interface PlanItem {
+  id: string;
+  name: string;
+  kind?: string;
+  lat?: number | null;
+  lon?: number | null;
+  note?: string | null;
+  done?: boolean;
+}
+
+export interface PlanDay {
+  date: string;
+  items: PlanItem[];
+}
+
+export interface Point {
+  lat: number;
+  lon: number;
+}
+
+/** What each choice in Settings looks for on the map. */
+export const KINDS: Record<string, { label: string; filters: string[] }> = {
+  sights: {
+    label: "Sights and landmarks",
+    filters: ['["tourism"="attraction"]', '["historic"~"^(monument|castle|ruins|archaeological_site|city_gate|fort|palace)$"]'],
+  },
+  museums: { label: "Museums and galleries", filters: ['["tourism"~"^(museum|gallery)$"]'] },
+  viewpoints: { label: "Viewpoints", filters: ['["tourism"="viewpoint"]'] },
+  parks: { label: "Parks and gardens", filters: ['["leisure"~"^(park|garden)$"]["wikidata"]'] },
+  markets: { label: "Markets and night markets", filters: ['["amenity"="marketplace"]'] },
+  temples: { label: "Temples, shrines and churches", filters: ['["amenity"="place_of_worship"]["wikidata"]'] },
+  nature: { label: "Nature (beaches, waterfalls, peaks)", filters: ['["natural"~"^(beach|waterfall|peak|hot_spring)$"]["name"]'] },
+  family: { label: "Zoos, aquariums, theme parks", filters: ['["tourism"~"^(zoo|aquarium|theme_park)$"]'] },
+  shopping: { label: "Malls and shopping streets", filters: ['["shop"="mall"]["wikidata"]'] },
+};
+
+export function distanceKm(a: Point, b: Point): number {
+  const r = 6371;
+  const dLat = ((b.lat - a.lat) * Math.PI) / 180;
+  const dLon = ((b.lon - a.lon) * Math.PI) / 180;
+  const h =
+    Math.sin(dLat / 2) ** 2 + Math.cos((a.lat * Math.PI) / 180) * Math.cos((b.lat * Math.PI) / 180) * Math.sin(dLon / 2) ** 2;
+  return 2 * r * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+export function overpassQuery(base: Point, radiusKm: number, kinds: string[], limit = 400): string {
+  const around = `(around:${Math.round(radiusKm * 1000)},${base.lat.toFixed(6)},${base.lon.toFixed(6)})`;
+  const parts = kinds.flatMap((k) => KINDS[k]?.filters ?? []).map((f) => `  nwr${around}${f}["name"];`);
+  return `[out:json][timeout:25];\n(\n${parts.join("\n")}\n);\nout center tags ${limit};`;
+}
+
+function kindOf(t: Record<string, string>): string {
+  if (t.tourism === "museum" || t.tourism === "gallery") return "museums";
+  if (t.tourism === "viewpoint") return "viewpoints";
+  if (["zoo", "aquarium", "theme_park"].includes(t.tourism)) return "family";
+  if (t.amenity === "marketplace") return "markets";
+  if (t.amenity === "place_of_worship") return "temples";
+  if (t.leisure === "park" || t.leisure === "garden") return "parks";
+  if (t.natural) return "nature";
+  if (t.shop === "mall") return "shopping";
+  return "sights";
+}
+
+/** Places from an Overpass answer, best known first. Places without a name or position are dropped. */
+export function parseOverpass(json: unknown, base: Point): Place[] {
+  const elements = ((json as { elements?: unknown[] })?.elements ?? []) as {
+    type: string;
+    id: number;
+    lat?: number;
+    lon?: number;
+    center?: { lat: number; lon: number };
+    tags?: Record<string, string>;
+  }[];
+  const seen = new Set<string>();
+  const out: Place[] = [];
+  for (const e of elements) {
+    const t = e.tags ?? {};
+    const lat = e.lat ?? e.center?.lat;
+    const lon = e.lon ?? e.center?.lon;
+    const local = t.name;
+    const name = t["name:en"] || t["int_name"] || local;
+    if (!name || lat === undefined || lon === undefined) continue;
+    const kind = kindOf(t);
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue; // the same place mapped as a point and an area
+    seen.add(key);
+    const wp = t.wikipedia ? t.wikipedia.split(":") : null;
+    const wiki = wp && wp.length > 1 ? `https://${wp[0]}.wikipedia.org/wiki/${encodeURIComponent(wp.slice(1).join(":").replace(/ /g, "_"))}` : null;
+    // Better-known places (with Wikipedia / Wikidata entries, a website,
+    // English names) come first; distance breaks ties.
+    const dist = distanceKm(base, { lat, lon });
+    const score =
+      (t.wikipedia ? 4 : 0) +
+      (t.wikidata ? 3 : 0) +
+      (t["name:en"] ? 1 : 0) +
+      (t.website || t["contact:website"] ? 1 : 0) +
+      (t.tourism === "attraction" ? 1 : 0) +
+      (t.opening_hours ? 0.5 : 0) -
+      dist * 0.15;
+    out.push({
+      id: `${e.type}/${e.id}`,
+      name,
+      local_name: local && local !== name ? local : null,
+      kind,
+      lat,
+      lon,
+      dist_km: Math.round(dist * 10) / 10,
+      wiki,
+      website: t.website || t["contact:website"] || null,
+      hours: t.opening_hours || null,
+      score: Math.round(score * 100) / 100,
+    });
+  }
+  return out.sort((a, b) => b.score - a.score || a.dist_km - b.dist_km);
+}
+
+/** Calendar dates from start to end, both included. */
+export function datesBetween(start: string, end: string): string[] {
+  const out: string[] = [];
+  const a = Date.UTC(+start.slice(0, 4), +start.slice(5, 7) - 1, +start.slice(8, 10));
+  const b = Date.UTC(+end.slice(0, 4), +end.slice(5, 7) - 1, +end.slice(8, 10));
+  for (let t = a; t <= b && out.length < 31; t += 86400000) out.push(new Date(t).toISOString().slice(0, 10));
+  return out;
+}
+
+/** Stops for each day: arrival and departure days get half. */
+export function dayCapacity(days: number, perDay: number): number[] {
+  if (days <= 0) return [];
+  if (days === 1) return [perDay];
+  const half = Math.max(1, Math.ceil(perDay / 2));
+  return Array.from({ length: days }, (_, i) => (i === 0 || i === days - 1 ? half : perDay));
+}
+
+/** Visit order for one day: nearest first, starting from the hotel. */
+export function orderNearest<T extends Point>(base: Point, items: T[]): T[] {
+  const left = [...items];
+  const out: T[] = [];
+  let at = base;
+  while (left.length) {
+    let best = 0;
+    for (let i = 1; i < left.length; i++) if (distanceKm(at, left[i]) < distanceKm(at, left[best])) best = i;
+    at = left[best];
+    out.push(...left.splice(best, 1));
+  }
+  return out;
+}
+
+/** Spread the chosen places over the days. Each day takes the next slice of a
+ * clockwise sweep around the hotel, so a day stays on one side of town. */
+export function arrangeDays(base: Point, places: Place[], dates: string[], perDay: number): PlanDay[] {
+  const caps = dayCapacity(dates.length, perDay);
+  const total = caps.reduce((a, b) => a + b, 0);
+  const chosen = places.slice(0, total);
+  const angle = (p: Point) => Math.atan2(p.lat - base.lat, p.lon - base.lon);
+  // Start the sweep at the widest gap between places, so no side of town is split in two.
+  const sorted = [...chosen].sort((a, b) => angle(a) - angle(b));
+  let start = 0;
+  if (sorted.length > 1) {
+    let widest = -1;
+    for (let i = 0; i < sorted.length; i++) {
+      const next = sorted[(i + 1) % sorted.length];
+      let gap = angle(next) - angle(sorted[i]);
+      if (gap <= 0) gap += 2 * Math.PI;
+      if (gap > widest) {
+        widest = gap;
+        start = (i + 1) % sorted.length;
+      }
+    }
+  }
+  const ring = [...sorted.slice(start), ...sorted.slice(0, start)];
+  // Busy middle days take places first; arrival and departure days get the nearest leftovers.
+  const days: PlanDay[] = dates.map((date) => ({ date, items: [] }));
+  let i = 0;
+  const order = dates.map((_, d) => d).sort((a, b) => caps[b] - caps[a] || a - b);
+  const slices: Record<number, Place[]> = {};
+  for (const d of order) {
+    slices[d] = ring.slice(i, i + caps[d]);
+    i += caps[d];
+  }
+  dates.forEach((_, d) => {
+    days[d].items = orderNearest(base, slices[d] ?? []).map(toItem);
+  });
+  return days;
+}
+
+export function toItem(p: Place): PlanItem {
+  return { id: p.id, name: p.name, kind: p.kind, lat: p.lat, lon: p.lon };
+}
+
+/** A Google Maps route for one day: hotel, the stops in order, back to the hotel. */
+export function dayRouteUrl(base: Point | null, items: PlanItem[], mode: "transit" | "walking" | "driving" = "transit"): string | null {
+  const pts = items.filter((x) => x.lat !== null && x.lat !== undefined && x.lon !== null && x.lon !== undefined);
+  if (!pts.length) return null;
+  const ll = (p: { lat?: number | null; lon?: number | null }) => `${Number(p.lat).toFixed(6)},${Number(p.lon).toFixed(6)}`;
+  const origin = base ? ll(base) : ll(pts[0]);
+  const stops = base ? pts : pts.slice(1);
+  const destination = base ? origin : ll(pts[pts.length - 1]);
+  const waypoints = (base ? stops : stops.slice(0, -1)).slice(0, 9).map(ll).join("|");
+  const q = new URLSearchParams({ api: "1", origin, destination, travelmode: mode });
+  if (waypoints) q.set("waypoints", waypoints);
+  return `https://www.google.com/maps/dir/?${q.toString()}`;
+}
+
+export function placeUrl(p: { name: string; lat?: number | null; lon?: number | null }): string {
+  const q = p.lat !== null && p.lat !== undefined ? `${p.lat},${p.lon}` : p.name;
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
+}
+
+/** Coordinates from a pasted Google Maps / OpenStreetMap link, or "lat, lon". */
+export function pointFromText(text: string): Point | null {
+  const t = text.trim();
+  const pats = [/@(-?\d+\.\d+),(-?\d+\.\d+)/, /[?&](?:q|query|ll|mlat)=(-?\d+\.\d+),\s*(-?\d+\.\d+)/, /^(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)$/, /!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/];
+  for (const p of pats) {
+    const m = t.match(p);
+    if (m) {
+      const lat = Number(m[1]);
+      const lon = Number(m[2]);
+      if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) return { lat, lon };
+    }
+  }
+  const osm = t.match(/mlat=(-?\d+\.\d+).*mlon=(-?\d+\.\d+)/);
+  if (osm) return { lat: Number(osm[1]), lon: Number(osm[2]) };
+  return null;
+}
+
+// -- network ---------------------------------------------------------------
+
+export async function geocode(q: string, fetcher: typeof fetch = fetch): Promise<(Point & { label: string }) | null> {
+  const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=en&q=${encodeURIComponent(q)}`;
+  const r = await fetcher(url, { headers: { Accept: "application/json" } });
+  if (!r.ok) throw new Error(`Map search answered ${r.status}`);
+  const j = (await r.json()) as { lat: string; lon: string; display_name: string }[];
+  if (!j.length) return null;
+  return { lat: Number(j[0].lat), lon: Number(j[0].lon), label: j[0].display_name };
+}
+
+const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter"];
+
+export async function findPlaces(base: Point, radiusKm: number, kinds: string[], fetcher: typeof fetch = fetch): Promise<Place[]> {
+  const body = new URLSearchParams({ data: overpassQuery(base, radiusKm, kinds) });
+  let last = "";
+  for (const url of OVERPASS) {
+    try {
+      const r = await fetcher(url, { method: "POST", body });
+      if (!r.ok) {
+        last = `${url.split("/")[2]} answered ${r.status}`;
+        continue;
+      }
+      return parseOverpass(await r.json(), base).slice(0, 80);
+    } catch (e) {
+      last = (e as Error).message;
+    }
+  }
+  throw new Error(`Couldn't load places from OpenStreetMap (${last}). Try again in a minute.`);
+}
+
+export interface Guide {
+  title: string;
+  extract: string;
+  url: string;
+}
+
+/** The opening of the city's Wikivoyage page. */
+export async function cityGuide(city: string, fetcher: typeof fetch = fetch): Promise<Guide | null> {
+  const q = new URLSearchParams({
+    action: "query",
+    format: "json",
+    origin: "*",
+    prop: "extracts",
+    exintro: "1",
+    explaintext: "1",
+    redirects: "1",
+    titles: city,
+  });
+  const r = await fetcher(`https://en.wikivoyage.org/w/api.php?${q.toString()}`);
+  if (!r.ok) return null;
+  const j = (await r.json()) as { query?: { pages?: Record<string, { title: string; extract?: string; missing?: string }> } };
+  const page = Object.values(j.query?.pages ?? {})[0];
+  if (!page || page.missing !== undefined || !page.extract) return null;
+  return {
+    title: page.title,
+    extract: page.extract.trim().slice(0, 900),
+    url: `https://en.wikivoyage.org/wiki/${encodeURIComponent(page.title.replace(/ /g, "_"))}`,
+  };
+}

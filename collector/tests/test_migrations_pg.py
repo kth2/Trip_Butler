@@ -239,3 +239,56 @@ def test_hotel_tables_views_and_privacy(psql):
          f"values ('{hid}', {oid}, 'Buy', 1075.5, 'MYR', 'buy')")
     psql(as_user(OWNER, f"update hotel_watches set active = false, booked_at = now(), booked_price = 1000 where id = '{hid}'"))
     assert psql(f"select active from hotel_watches where id = '{hid}'") == "f"
+
+
+def test_hotel_choice_and_plans(psql):
+    sites = json.loads(psql("select booking_sites from preferences"))
+    assert [s["name"] for s in sites] == ["Agoda", "Booking.com", "Trip.com", "Hostelworld"]
+    assert all(s["on"] and s["url"].startswith("https://") for s in sites)
+    assert psql("select plan_stops_per_day || ' ' || plan_radius_km from preferences") == "4 8"
+    psql(as_user(OWNER, "insert into hotel_profiles (name_key, hotel_name, city, official_url, shortlisted) values "
+                        "('star hostel taichung parklane', 'Star Hostel Taichung Parklane', 'Taichung', 'https://example.tw', true)"))
+    # One profile per hotel: saving again updates it.
+    psql(as_user(OWNER, "insert into hotel_profiles (name_key, hotel_name, lat, lon) values "
+                        "('star hostel taichung parklane', 'Star Hostel Taichung Parklane', 24.14, 120.68) "
+                        "on conflict (name_key) do update set lat = excluded.lat, lon = excluded.lon"))
+    assert psql("select count(*) || ' ' || lat || ' ' || shortlisted from hotel_profiles group by lat, shortlisted") == "1 24.14 true"
+    with pytest.raises(subprocess.CalledProcessError):
+        psql(as_user(OWNER, "insert into hotel_profiles (name_key, hotel_name, official_url) values ('x', 'X', 'javascript:alert(1)')"))
+    hid = psql("select id from hotel_watches limit 1")
+    psql(as_user(OWNER, f"insert into hotel_quotes (hotel_watch_id, hotel_name, seller, price_total, currency, total_myr, fx_rate) "
+                        f"values ('{hid}', 'Star Hostel Taichung Parklane', 'Official site', 5600, 'TWD', 784, 0.14)"))
+    pid = psql(as_user(OWNER, "insert into trip_plans (city, start_date, end_date, days) values "
+                              "('Taichung', '2027-03-10', '2027-03-14', '[{\"date\":\"2027-03-10\",\"items\":[]}]') returning id")).splitlines()[-1]
+    assert psql(as_user(OWNER, f"select jsonb_array_length(days) from trip_plans where id = '{pid}'")).splitlines()[-1] == "1"
+    for t in ("hotel_profiles", "hotel_quotes", "trip_plans"):
+        assert psql(as_user(STRANGER, f"select count(*) from {t}")).splitlines()[-1] == "0"
+    with pytest.raises(subprocess.CalledProcessError):
+        psql(as_user(STRANGER, "insert into trip_plans (city, start_date, end_date) values ('X', '2027-01-01', '2027-01-02')"))
+    with pytest.raises(subprocess.CalledProcessError):
+        psql(as_user(OWNER, "insert into trip_plans (city, start_date, end_date) values ('Taichung', '2027-03-14', '2027-03-10')"))
+    # Removing a hotel watch keeps its plan, unlinked; its quotes go with it.
+    psql(as_user(OWNER, f"update trip_plans set hotel_watch_id = '{hid}' where id = '{pid}'"))
+    psql(as_user(OWNER, f"delete from hotel_watches where id = '{hid}'"))
+    assert psql(f"select hotel_watch_id is null from trip_plans where id = '{pid}'") == "t"
+    assert psql("select count(*) from hotel_quotes") == "0"
+
+
+def test_trip_flight_times_best_then_booked(psql):
+    wid = psql("insert into watches (destination, origins) values ('RMQ', '{KUL}') returning id").splitlines()[0]
+    rid = psql("insert into collector_runs (source) values ('fli') returning id").splitlines()[0]
+    ids = []
+    for price, arrive in ((900, "2027-03-10 13:20"), (700, "2027-03-11 05:40")):
+        ids.append(psql(
+            f"insert into flight_observations (watch_id, run_id, source, origin, destination, trip_type, depart_date, return_date, "
+            f"adults, cabin, price, currency, arrive_time, return_depart_time) values ('{wid}', '{rid}', 'fli', 'KUL', 'RMQ', "
+            f"'round_trip', '2027-03-10', '2027-03-14', 1, 'economy', {price}, 'MYR', '{arrive}', '2027-03-15 01:30') returning id"
+        ).splitlines()[0])
+    row = json.loads(psql(f"select row_to_json(t) from trip_flight_times t where watch_id = '{wid}'"))
+    assert (row["observation_id"], row["booked"], row["arrive_time"]) == (int(ids[1]), False, "2027-03-11T05:40:00")
+    psql(f"update watches set booked_observation_id = {ids[0]}, booked_at = now() where id = '{wid}'")
+    row = json.loads(psql(f"select row_to_json(t) from trip_flight_times t where watch_id = '{wid}'"))
+    assert (row["observation_id"], row["booked"]) == (int(ids[0]), True)
+    assert psql(as_user(STRANGER, f"select count(*) from trip_flight_times")).splitlines()[-1] == "0"
+    prefs = json.loads(psql("select row_to_json(p) from preferences p"))
+    assert (prefs["stay_checkin_hour"], prefs["stay_checkout_hour"], prefs["stay_night_before_hour"], prefs["airport_buffer_minutes"]) == (15, 12, 6, 180)

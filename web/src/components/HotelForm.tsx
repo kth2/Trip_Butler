@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { must, supabase } from "../lib/supabase";
+import { stayFromFlight, type TripFlight } from "../lib/stay";
 import type { BestCurrent, HotelWatch, Preferences, Watch } from "../lib/types";
 import { routeLabel } from "./Radar";
 import { ErrorBox, Field, Section } from "./ui";
@@ -17,12 +18,13 @@ interface Form {
   trip_watch_id: string;
   name: string;
   check_interval_hours: string;
+  follow_flight: boolean;
 }
 
 const s = (v: unknown) => (v === null || v === undefined ? "" : String(v));
 
 /** City for an airport code, from the airports table ("NRT" -> "Narita", "BKK" -> "Bangkok"). */
-async function cityFor(code: string | null): Promise<string> {
+export async function cityFor(code: string | null): Promise<string> {
   if (!code) return "";
   const { data } = await supabase().from("airports").select("municipality,name").eq("iata_code", code).maybeSingle();
   const row = data as { municipality: string | null; name: string } | null;
@@ -34,6 +36,7 @@ export function HotelForm({
   tripId,
   watches,
   best,
+  flights = [],
   prefs,
   onSaved,
   onCancel,
@@ -42,6 +45,7 @@ export function HotelForm({
   tripId?: string;
   watches: Watch[];
   best: BestCurrent[];
+  flights?: TripFlight[];
   prefs: Preferences | null;
   onSaved: (id: string) => void;
   onCancel: () => void;
@@ -59,6 +63,7 @@ export function HotelForm({
     trip_watch_id: hotel?.trip_watch_id ?? tripId ?? "",
     name: hotel?.name ?? "",
     check_interval_hours: s(hotel?.check_interval_hours),
+    follow_flight: hotel ? !!hotel.follow_flight : !!tripId,
   }));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -80,6 +85,17 @@ export function HotelForm({
     );
   }, [hotel, tripId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Dates from the trip's flight (the booked one, else the cheapest fare now).
+  const flight = f.trip_watch_id ? flights.find((x) => x.watch_id === f.trip_watch_id) : undefined;
+  const fromFlight = f.follow_flight && flight && prefs ? stayFromFlight(flight, prefs) : null;
+  useEffect(() => {
+    if (!fromFlight) return;
+    setF((x) => ({
+      ...x,
+      checkin: fromFlight.checkin,
+      checkout: fromFlight.checkout ?? (x.checkout > fromFlight.checkin ? x.checkout : ""),
+    }));
+  }, [fromFlight?.checkin, fromFlight?.checkout]); // eslint-disable-line react-hooks/exhaustive-deps
   const defaultGuests = (prefs?.adults ?? 1) + (prefs?.children ?? 0);
   const nights =
     f.checkin && f.checkout ? Math.round((Date.parse(f.checkout) - Date.parse(f.checkin)) / 86400000) : null;
@@ -104,6 +120,8 @@ export function HotelForm({
       trip_watch_id: f.trip_watch_id || null,
       name: f.name.trim() || null,
       check_interval_hours: num(f.check_interval_hours),
+      follow_flight: f.follow_flight && !!f.trip_watch_id,
+      dates_note: f.follow_flight && fromFlight ? fromFlight.notes.join(" ") : null,
       next_check_at: new Date().toISOString(),
     };
     setBusy(true);
@@ -129,10 +147,16 @@ export function HotelForm({
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Check-in">
-            <input className="input" type="date" value={f.checkin} onChange={(e) => set("checkin", e.target.value)} />
+            <input className="input" type="date" value={f.checkin} disabled={!!fromFlight} onChange={(e) => set("checkin", e.target.value)} />
           </Field>
           <Field label="Check-out" hint={nights && nights > 0 ? `${nights} night${nights > 1 ? "s" : ""}` : undefined}>
-            <input className="input" type="date" value={f.checkout} onChange={(e) => set("checkout", e.target.value)} />
+            <input
+              className="input"
+              type="date"
+              value={f.checkout}
+              disabled={!!fromFlight?.checkout}
+              onChange={(e) => set("checkout", e.target.value)}
+            />
           </Field>
         </div>
         <div className="grid grid-cols-2 gap-3">
@@ -185,6 +209,33 @@ export function HotelForm({
             ))}
           </select>
         </Field>
+        {f.trip_watch_id && (
+          <div className="rounded-xl bg-slate-50 p-3 text-sm dark:bg-slate-950">
+            <label className="flex items-center gap-3 font-medium">
+              <input type="checkbox" checked={f.follow_flight} onChange={(e) => set("follow_flight", e.target.checked)} />
+              Match the dates to my flight
+            </label>
+            {f.follow_flight && (
+              <div className="mt-2 space-y-1">
+                {!flight ? (
+                  <p className="hint">The dates follow the flight once the route has a price. Until then, pick dates above.</p>
+                ) : fromFlight ? (
+                  <>
+                    {fromFlight.notes.map((n, i) => (
+                      <p key={i}>{n}</p>
+                    ))}
+                    <p className="hint">
+                      {flight.booked
+                        ? "From the flight you booked."
+                        : "From the cheapest fare right now, so the dates move if a cheaper fare is on other days. Mark the flight as booked to fix them."}{" "}
+                      Check-in, check-out and airport times are in Settings.
+                    </p>
+                  </>
+                ) : null}
+              </div>
+            )}
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Name (optional)">
             <input className="input" placeholder="e.g. Tokyo sakura" value={f.name} onChange={(e) => set("name", e.target.value)} />

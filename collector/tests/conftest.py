@@ -75,6 +75,7 @@ class MemoryStore:
         self.hotel_observations: list[dict[str, Any]] = []
         self.hotel_scores: list[dict[str, Any]] = []
         self.fx: dict[tuple, float] = {}
+        self.trip_flights: dict[str, dict[str, Any]] = {}
 
     def get_preferences(self):
         return copy.deepcopy(self.prefs)
@@ -252,9 +253,14 @@ class MemoryStore:
     def insert_hotel_scores(self, rows):
         self.hotel_scores.extend(copy.deepcopy(rows))
 
-    def hotel_history(self, watch_id, since):
-        ids = {o["id"] for o in self.hotel_observations if o["hotel_watch_id"] == watch_id}
+    def hotel_history(self, watch_id, since, checkin=None, checkout=None):
+        ids = {o["id"] for o in self.hotel_observations if o["hotel_watch_id"] == watch_id
+               and (checkin is None or o.get("checkin", checkin.isoformat()) == checkin.isoformat())
+               and (checkout is None or o.get("checkout", checkout.isoformat()) == checkout.isoformat())}
         return [float(s["total_myr"]) for s in self.hotel_scores if s["observation_id"] in ids and s["total_myr"] is not None]
+
+    def trip_flight(self, watch_id):
+        return copy.deepcopy(self.trip_flights.get(watch_id))
 
     def last_hotel_alert(self, watch_id):
         got = [a for a in self.alerts if a.get("hotel_watch_id") == watch_id]

@@ -49,7 +49,9 @@ class Store(Protocol):
     def update_hotel_watch(self, watch_id: str, fields: dict[str, Any]) -> None: ...
     def insert_hotel_observations(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]: ...
     def insert_hotel_scores(self, rows: list[dict[str, Any]]) -> None: ...
-    def hotel_history(self, watch_id: str, since: datetime) -> list[float]: ...
+    def hotel_history(self, watch_id: str, since: datetime, checkin: date | None = None,
+                      checkout: date | None = None) -> list[float]: ...
+    def trip_flight(self, watch_id: str) -> dict[str, Any] | None: ...
     def last_hotel_alert(self, watch_id: str) -> dict[str, Any] | None: ...
     def fx_rate(self, base: str, quote: str, since: date) -> float | None: ...
     def save_fx_rate(self, row: dict[str, Any]) -> None: ...
@@ -329,14 +331,24 @@ class SupabaseStore:
             self._req("POST", "hotel_scores", {"on_conflict": "observation_id,engine_version"}, rows,
                       "resolution=merge-duplicates,return=minimal")
 
-    def hotel_history(self, watch_id: str, since: datetime) -> list[float]:
-        rows = self._req("GET", "hotel_scores", [
-            ("select", "total_myr,hotel_observations!inner(hotel_watch_id)"),
+    def hotel_history(self, watch_id: str, since: datetime, checkin: date | None = None,
+                      checkout: date | None = None) -> list[float]:
+        params = [
+            ("select", "total_myr,hotel_observations!inner(hotel_watch_id,checkin,checkout)"),
             ("hotel_observations.hotel_watch_id", f"eq.{watch_id}"),
             ("computed_at", f"gte.{since.isoformat()}"),
             ("total_myr", "not.is.null"),
-        ])
+        ]
+        if checkin is not None:
+            params.append(("hotel_observations.checkin", f"eq.{checkin.isoformat()}"))
+        if checkout is not None:
+            params.append(("hotel_observations.checkout", f"eq.{checkout.isoformat()}"))
+        rows = self._req("GET", "hotel_scores", params)
         return [float(r["total_myr"]) for r in rows]
+
+    def trip_flight(self, watch_id: str) -> dict[str, Any] | None:
+        rows = self._req("GET", "trip_flight_times", {"select": "*", "watch_id": f"eq.{watch_id}", "limit": "1"})
+        return rows[0] if rows else None
 
     def last_hotel_alert(self, watch_id: str) -> dict[str, Any] | None:
         rows = self._req("GET", "alerts", {"select": "*", "hotel_watch_id": f"eq.{watch_id}",

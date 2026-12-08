@@ -29,6 +29,7 @@ from urllib.parse import quote
 
 from butler_collector.engine import fmt_myr, should_alert
 from butler_collector.sources.base import SourceError
+from butler_collector.stay import stay_from_flight
 
 log = logging.getLogger(__name__)
 
@@ -297,6 +298,36 @@ def score_hotel(o: dict[str, Any], rate: float | None, history_myr: list[float],
 
 
 # -- the run ---------------------------------------------------------------
+def follow_flight(store: Any, w: dict[str, Any], prefs: dict[str, Any], today: date) -> dict[str, Any]:
+    """New check-in, check-out and note for a watch that follows its trip's flight
+    (only the fields that change). Empty when it doesn't follow one or nothing changes."""
+    if not w.get("follow_flight") or not w.get("trip_watch_id"):
+        return {}
+    flight = store.trip_flight(str(w["trip_watch_id"]))
+    if not flight:
+        note = "Dates follow your flight once the route has a price."
+        return {"dates_note": note} if w.get("dates_note") != note else {}
+    stay = stay_from_flight(flight, prefs)
+    if stay is None:
+        return {}
+    old_in, old_out = date.fromisoformat(str(w["checkin"])[:10]), date.fromisoformat(str(w["checkout"])[:10])
+    checkin = stay.checkin
+    checkout = stay.checkout or (old_out if old_out > checkin else checkin + timedelta(days=1))
+    note = stay.note + ("" if stay.checkout else " One-way flight, so check-out stays as you set it.")
+    if (checkout - checkin).days > 30:
+        note = "The flight dates are more than 30 nights apart, so the hotel keeps its own dates."
+        checkin, checkout = old_in, old_out
+    if checkin <= today:
+        checkin, checkout = old_in, old_out
+    out: dict[str, Any] = {}
+    if checkin != old_in or checkout != old_out:
+        out.update({"checkin": checkin.isoformat(), "checkout": checkout.isoformat()})
+    if note.strip() != (w.get("dates_note") or ""):
+        out["dates_note"] = note.strip()
+    return out
+
+
+
 def matches(h: dict[str, Any], w: dict[str, Any]) -> bool:
     q = (w.get("hotel_query") or "").strip().lower()
     if q:
@@ -344,6 +375,11 @@ def run_hotels(
         wid = str(w["id"])
         stats["checked"] += 1
         interval = int(w.get("check_interval_hours") or prefs["check_interval_hours"])
+        moved = follow_flight(store, w, prefs, today)
+        if moved:
+            w.update(moved)
+            if not dry_run:
+                store.update_hotel_watch(wid, moved)
         checkin, checkout = date.fromisoformat(str(w["checkin"])[:10]), date.fromisoformat(str(w["checkout"])[:10])
         nxt = {"last_checked_at": now.isoformat(), "next_check_at": (now + timedelta(hours=interval)).isoformat()}
         if checkin <= today:
@@ -411,7 +447,8 @@ def run_hotels(
         stats["stored"] += len(inserted)
         top = inserted[0]
         rate = myr_rate(store, top["currency"], today, fx_fetch)
-        history = store.hotel_history(wid, now - timedelta(days=int(prefs["history_days"])))
+        # Only prices for these same dates are comparable (dates can move with the flight).
+        history = store.hotel_history(wid, now - timedelta(days=int(prefs["history_days"])), checkin, checkout)
         score = score_hotel(top, rate, history, prefs, w.get("budget_night_myr"))
         store.insert_hotel_scores([score.row()])
         if score.verdict == "buy" and score.total_myr is not None and should_alert(

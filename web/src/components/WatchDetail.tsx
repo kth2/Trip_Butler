@@ -91,11 +91,24 @@ export function WatchDetail({
     }
   };
 
+  /** Hotels that follow this flight get checked again soon, with dates from the flight now chosen. */
+  const refreshHotels = async () => {
+    const ids = hotels.filter((h) => h.follow_flight && h.active).map((h) => h.id);
+    if (ids.length) await supabase().from("hotel_watches").update({ next_check_at: new Date().toISOString() }).in("id", ids);
+  };
+
   const markBooked = async () => {
     const paid = prompt("Booked! What did you pay in RM? (optional, leave empty to skip)", best ? String(Math.round(best.seller_price ?? best.price)) : "");
     if (paid === null) return;
     const n = Number(paid.replace(/[^\d.]/g, ""));
-    await update({ active: false, booked_at: new Date().toISOString(), booked_price: paid.trim() && n > 0 ? n : null });
+    await update({
+      active: false,
+      booked_at: new Date().toISOString(),
+      booked_price: paid.trim() && n > 0 ? n : null,
+      // The fare shown is the one booked: hotels that follow this flight use its times.
+      booked_observation_id: best?.observation_id ?? null,
+    });
+    await refreshHotels();
   };
 
   const budget = watch.budget_myr ?? prefs?.budget_myr ?? null;
@@ -171,6 +184,9 @@ export function WatchDetail({
             Watch hotels for this trip
           </button>
         )}
+        <a className="btn-ghost w-full" href={`#/plan/new?trip=${watch.id}`}>
+          Plan the days
+        </a>
       </Section>
 
       <Section title="Cheapest price per day" note="Lowest fare found on each day the radar checked.">
@@ -232,7 +248,10 @@ export function WatchDetail({
         <button
           className="btn-ghost w-full"
           disabled={busy}
-          onClick={() => update({ booked_at: null, booked_price: null, active: true, next_check_at: new Date().toISOString() })}
+          onClick={async () => {
+            await update({ booked_at: null, booked_price: null, booked_observation_id: null, active: true, next_check_at: new Date().toISOString() });
+            await refreshHotels();
+          }}
         >
           Not booked after all: watch again
         </button>

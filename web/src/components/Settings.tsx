@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { currentSubscription, disablePush, enablePush, pushSupported } from "../lib/push";
+import { DEFAULT_SITES, type BookingSite } from "../lib/booking";
+import { KINDS } from "../lib/planner";
 import { must, supabase } from "../lib/supabase";
 import type { Preferences } from "../lib/types";
 import { startCollector } from "./Explore";
@@ -28,6 +30,15 @@ const NUMERIC: { key: keyof Preferences; label: string; hint?: string; nullable?
   { key: "stop_penalty_myr", label: "Cost of each stop (RM)", hint: "Makes direct flights win ties", section: "engine" },
   { key: "alert_cooldown_hours", label: "Quiet time between alerts (h)", section: "alerts" },
   { key: "alert_min_drop_pct", label: "Alert again sooner if price drops (%)", section: "alerts" },
+  { key: "stay_checkin_hour", label: "Hotel check-in from (hour)", hint: "24-hour clock, e.g. 15", section: "stay" },
+  { key: "stay_checkout_hour", label: "Hotel check-out by (hour)", hint: "e.g. 12", section: "stay" },
+  { key: "stay_night_before_hour", label: "Book the night before if landing before (hour)", hint: "0 = never", section: "stay" },
+  { key: "airport_buffer_minutes", label: "Leave for the airport before take-off (min)", hint: "Travel to the airport plus check-in", section: "stay" },
+  { key: "arrival_transfer_minutes", label: "From landing to the hotel (min)", hint: "Immigration, bags and the ride", section: "stay" },
+  { key: "plan_day_start_hour", label: "Day plans start (hour)", section: "plan" },
+  { key: "plan_day_end_hour", label: "Day plans end (hour)", section: "plan" },
+  { key: "plan_stops_per_day", label: "Places a day", hint: "Arrival and departure days get half", section: "plan" },
+  { key: "plan_radius_km", label: "How far from the hotel (km)", section: "plan" },
   { key: "searches_per_check", label: "Searches per check", hint: "More covers more dates but asks Google more often", section: "load" },
   { key: "results_per_search", label: "Fares kept per search", section: "load" },
 ];
@@ -35,6 +46,7 @@ const NUMERIC: { key: keyof Preferences; label: string; hint?: string; nullable?
 function toDraft(p: Preferences): Draft {
   const d: Draft = {};
   for (const [k, v] of Object.entries(p)) {
+    if (k === "booking_sites") continue;
     d[k] = Array.isArray(v) ? v.map(String) : typeof v === "boolean" ? v : v === null ? "" : String(v);
   }
   d.flexible_nights_options = p.flexible_nights_options.join(", ");
@@ -51,10 +63,18 @@ export function Settings({ prefs, onSaved, onSignOut }: { prefs: Preferences; on
   const [tokenSaved, setTokenSaved] = useState<boolean | null>(null);
   const [token, setToken] = useState("");
   const [runMsg, setRunMsg] = useState<string | null>(null);
+  const [sites, setSites] = useState<BookingSite[]>(prefs.booking_sites?.length ? prefs.booking_sites : DEFAULT_SITES);
   const countries = (d.departure_countries as string[]) ?? [];
   const departures = useDepartureAirports(countries);
 
-  useEffect(() => setD(toDraft(prefs)), [prefs]);
+  useEffect(() => {
+    setD(toDraft(prefs));
+    setSites(prefs.booking_sites?.length ? prefs.booking_sites : DEFAULT_SITES);
+  }, [prefs]);
+  const setSite = (i: number, v: Partial<BookingSite>) => {
+    setSaved(false);
+    setSites((x) => x.map((s, k) => (k === i ? { ...s, ...v } : s)));
+  };
   useEffect(() => {
     currentSubscription().then((s) => setPushOn(!!s)).catch(() => setPushOn(false));
     supabase()
@@ -91,6 +111,7 @@ export function Settings({ prefs, onSaved, onSignOut }: { prefs: Preferences; on
       updated_at: new Date().toISOString(),
     };
     for (const f of NUMERIC) {
+      if (!(f.key in prefs)) continue; // a setting the database doesn't have yet
       const raw = String(d[f.key] ?? "").trim();
       if (raw === "") {
         if (!f.nullable) return setError(`${f.label} can't be empty.`);
@@ -105,6 +126,11 @@ export function Settings({ prefs, onSaved, onSignOut }: { prefs: Preferences; on
       .map(Number);
     if (opts.some((n) => Number.isNaN(n) || n < 0)) return setError("Flexible trip lengths must be numbers, e.g. 3, 5, 7.");
     row.flexible_nights_options = opts;
+    const cleanSites = sites.map((x) => ({ name: x.name.trim(), url: x.url.trim(), on: x.on })).filter((x) => x.name || x.url);
+    const bad = cleanSites.find((x) => !x.name || !/^https?:\/\//i.test(x.url));
+    if (bad) return setError(`Booking site "${bad.name || bad.url}" needs a name and a link starting with https://.`);
+    if ("booking_sites" in prefs) row.booking_sites = cleanSites;
+    if ("plan_kinds" in prefs) row.plan_kinds = d.plan_kinds;
     setBusy(true);
     try {
       must(await supabase().from("preferences").update(row).eq("id", 1));
@@ -244,6 +270,65 @@ export function Settings({ prefs, onSaved, onSignOut }: { prefs: Preferences; on
             onChange={(v) => set("airlines_blocked", v)}
           />
         </Field>
+      </Section>
+
+      <Section
+        title="Hotel booking sites"
+        note="Shown as one-tap links on every hotel, filled in with the hotel, your dates and guests. Placeholders: {query} (hotel and city), {hotel}, {city}, {checkin}, {checkout}, {checkin_slash}, {checkout_slash}, {nights}, {adults}, {rooms}."
+      >
+        {sites.map((x, i) => (
+          <div key={i} className="space-y-2 rounded-xl bg-slate-50 p-3 dark:bg-slate-950">
+            <div className="flex items-center gap-2">
+              <input type="checkbox" checked={x.on} onChange={(e) => setSite(i, { on: e.target.checked })} aria-label="Show this site" />
+              <input className="input py-1.5" placeholder="Name" value={x.name} onChange={(e) => setSite(i, { name: e.target.value })} />
+              <button className="hint shrink-0 underline" onClick={() => { setSaved(false); setSites(sites.filter((_, k) => k !== i)); }}>
+                Remove
+              </button>
+            </div>
+            <textarea
+              className="input py-1.5 font-mono text-xs"
+              rows={2}
+              placeholder="https://…{query}…"
+              value={x.url}
+              onChange={(e) => setSite(i, { url: e.target.value })}
+            />
+          </div>
+        ))}
+        <div className="grid grid-cols-2 gap-2">
+          <button className="btn-ghost text-sm" onClick={() => { setSaved(false); setSites([...sites, { name: "", url: "", on: true }]); }}>
+            + Add a site
+          </button>
+          <button className="btn-ghost text-sm" onClick={() => { setSaved(false); setSites(DEFAULT_SITES); }}>
+            Reset to the usual four
+          </button>
+        </div>
+      </Section>
+
+      <Section
+        title="Hotel dates from flights"
+        note="For hotels set to match the flight: check-in is the day you land, check-out the day you leave for the airport."
+      >
+        <div className="grid grid-cols-2 gap-3">{num("stay")}</div>
+      </Section>
+
+      <Section title="Day plans" note="Used when a plan doesn't choose its own. Places come from OpenStreetMap.">
+        <div className="grid grid-cols-2 gap-3">{num("plan")}</div>
+        <div className="flex flex-wrap gap-2">
+          {Object.entries(KINDS).map(([k, v]) => {
+            const kinds = (d.plan_kinds as string[]) ?? [];
+            const on = kinds.includes(k);
+            return (
+              <button
+                key={k}
+                type="button"
+                className={`chip ${on ? "bg-brand-700 text-white ring-brand-700" : "ring-slate-200 dark:ring-slate-700"}`}
+                onClick={() => set("plan_kinds", on ? kinds.filter((x) => x !== k) : [...kinds, k])}
+              >
+                {v.label}
+              </button>
+            );
+          })}
+        </div>
       </Section>
 
       <Section title="Deal rules" note="Fixed arithmetic on real prices. Every verdict lists the rules it used.">

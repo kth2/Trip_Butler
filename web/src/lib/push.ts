@@ -48,3 +48,22 @@ export async function disablePush(): Promise<void> {
   await supabase().from("push_subscriptions").delete().eq("endpoint", sub.endpoint);
   await sub.unsubscribe();
 }
+
+/**
+ * Keep this phone's notifications working without a tap. When the server
+ * finds a subscription dead (the push service says it expired) it deletes it;
+ * the phone still holds the old one and would never hear anything again. If
+ * notifications are allowed and this phone's subscription is no longer saved,
+ * make a fresh one and save that. Returns true when this phone is subscribed.
+ */
+export async function repairPush(): Promise<boolean> {
+  if (!pushSupported() || Notification.permission !== "granted") return false;
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription();
+  if (!sub) return false;
+  const { data, error } = await supabase().from("push_subscriptions").select("id").eq("endpoint", sub.endpoint).maybeSingle();
+  if (error || data) return !error;
+  await sub.unsubscribe();
+  await enablePush();
+  return true;
+}

@@ -1,4 +1,5 @@
 import type { Session } from "@supabase/supabase-js";
+import { repairPush } from "./lib/push";
 import { useCallback, useEffect, useState } from "react";
 import { Alerts } from "./components/Alerts";
 import { Connect, NotOwner, SignIn } from "./components/Auth";
@@ -118,6 +119,8 @@ export default function App() {
 
   useEffect(() => {
     if (owner) reload();
+    // A phone whose notification subscription expired gets a fresh one quietly.
+    if (owner) repairPush().catch(() => undefined);
   }, [owner, reload]);
 
   useEffect(() => {

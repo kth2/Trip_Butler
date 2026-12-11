@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { currentSubscription, disablePush, enablePush, pushSupported } from "../lib/push";
+import { currentSubscription, repairPush, disablePush, enablePush, pushSupported } from "../lib/push";
 import { DEFAULT_SITES, type BookingSite } from "../lib/booking";
 import { KINDS } from "../lib/planner";
 import { must, supabase } from "../lib/supabase";
@@ -81,7 +81,11 @@ export function Settings({ prefs, onSaved, onSignOut }: { prefs: Preferences; on
     setSites((x) => x.map((s, k) => (k === i ? { ...s, ...v } : s)));
   };
   useEffect(() => {
-    currentSubscription().then((s) => setPushOn(!!s)).catch(() => setPushOn(false));
+    repairPush()
+      .catch(() => false)
+      .then(() => currentSubscription())
+      .then((s) => setPushOn(!!s))
+      .catch(() => setPushOn(false));
     supabase()
       .rpc("github_token_saved")
       .then(({ data }) => setTokenSaved(!!data));

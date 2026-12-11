@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { startCollector } from "../lib/collector";
 import { rankDestinations, watchFromResult } from "../lib/explore";
 import { day, money, stopsLabel, tripDates } from "../lib/format";
 import { must, supabase } from "../lib/supabase";
@@ -21,19 +22,6 @@ const isoIn = (days: number) => new Date(Date.now() + days * 86400000).toISOStri
 function verifyUrl(r: ExploreResult): string {
   const q = `Flights to ${r.destination_airport} from ${r.origin} on ${r.depart_date}${r.return_date ? ` through ${r.return_date}` : " one way"}`;
   return `https://www.google.com/travel/flights?q=${encodeURIComponent(q)}&curr=MYR&hl=en`;
-}
-
-export async function startCollector(): Promise<string> {
-  const { data, error } = await supabase().rpc("run_collector_now");
-  if (error) return error.message;
-  const msg: Record<string, string> = {
-    started: "Search started. Results usually appear in about a minute.",
-    recently_started: "A search was started a moment ago. Results will appear shortly.",
-    missing_token: "Saved. It will run on the next hourly check. Add a GitHub token in Settings to start searches right away.",
-    unavailable: "Saved. It will run on the next hourly check.",
-    not_owner: "Only the owner account can start searches.",
-  };
-  return msg[String(data)] ?? String(data);
 }
 
 export function Explore({ prefs, onWatched }: { prefs: Preferences | null; onWatched: (id: string) => void }) {

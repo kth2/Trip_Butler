@@ -1,0 +1,56 @@
+import { supabase } from "./supabase";
+
+/** Ask GitHub to start the price checker now. Returns a line to show. */
+export async function startCollector(): Promise<string> {
+  const { data, error } = await supabase().rpc("run_collector_now");
+  if (error) return error.message;
+  return START_MESSAGES[String(data)] ?? String(data);
+}
+
+export const START_MESSAGES: Record<string, string> = {
+  started: "Searching now. Prices usually appear in about a minute.",
+  recently_started: "A search is already running. It picks this up before it finishes.",
+  missing_token:
+    "Saved, but it can't search right away: add a GitHub token in Settings > Collector. Until then it waits for GitHub's own schedule, which can take many hours.",
+  unavailable: "Saved. It will be searched on the next scheduled check.",
+  not_owner: "Only the owner account can start searches.",
+};
+
+/** What GitHub answered the last time the app asked it to start the price checker. */
+export interface StartStatus {
+  token_saved: boolean;
+  last_start_at: string | null;
+  http_status: number | null;
+  error: string | null;
+}
+
+/** One line for Settings, or null when there is nothing to say yet. */
+export function startStatusText(s: StartStatus | null): { ok: boolean; text: string } | null {
+  if (!s) return null;
+  if (!s.token_saved)
+    return {
+      ok: false,
+      text: "No GitHub token yet, so new routes wait for GitHub's own schedule (it can be many hours). Add one below to search right away.",
+    };
+  if (!s.last_start_at) return { ok: true, text: "Token saved. It is used the next time a search starts." };
+  const code = s.http_status;
+  if (code === null) {
+    if (s.error) return { ok: false, text: `The last start didn't reach GitHub: ${s.error}` };
+    return { ok: true, text: "Last start sent. GitHub's answer shows here after a few seconds." };
+  }
+  if (code >= 200 && code < 300) return { ok: true, text: "Working: GitHub accepted the last start." };
+  if (code === 401) return { ok: false, text: "GitHub refused the token (401). It is wrong or has expired: paste a new one below." };
+  if (code === 403 || code === 404)
+    return {
+      ok: false,
+      text: `GitHub refused the start (${code}). Make the token for the Trip_Butler repository with Actions: Read and write.`,
+    };
+  if (code === 422) return { ok: false, text: "GitHub couldn't find the checker workflow on main (422)." };
+  return { ok: false, text: `GitHub answered ${code} to the last start.` };
+}
+
+/** True while a route is waiting for its first or next search. */
+export function searchPending(w: { active: boolean; next_check_at: string; last_checked_at: string | null }, now = Date.now()): boolean {
+  if (!w.active) return false;
+  return new Date(w.next_check_at).getTime() <= now;
+}

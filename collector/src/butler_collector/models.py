@@ -131,6 +131,7 @@ class ResolvedWatch:
     search_cursor: int = 0
     airlines_only: tuple[str, ...] = ()
     airlines_blocked: tuple[str, ...] = ()
+    target_price_myr: float | None = None  # alert as soon as a fare is at or under this
 
 
 @dataclass
@@ -149,6 +150,18 @@ class RunStats:
     scored: int = 0
     alerts: int = 0
     errors: list[dict[str, Any]] = field(default_factory=list)
+
+    def merge(self, other: "RunStats") -> "RunStats":
+        """Totals of two passes of one collector run."""
+        return RunStats(
+            watches_checked=self.watches_checked + other.watches_checked,
+            searches_attempted=self.searches_attempted + other.searches_attempted,
+            searches_failed=self.searches_failed + other.searches_failed,
+            observations_written=self.observations_written + other.observations_written,
+            scored=self.scored + other.scored,
+            alerts=self.alerts + other.alerts,
+            errors=self.errors + other.errors,
+        )
 
     @property
     def status(self) -> str:

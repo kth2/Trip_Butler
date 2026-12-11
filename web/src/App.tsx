@@ -1,4 +1,5 @@
 import type { Session } from "@supabase/supabase-js";
+import { repairPush } from "./lib/push";
 import { useCallback, useEffect, useState } from "react";
 import { Alerts } from "./components/Alerts";
 import { Connect, NotOwner, SignIn } from "./components/Auth";
@@ -84,6 +85,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [hash, go] = useHash();
   const [planNote, setPlanNote] = useState<{ id: string; note: string | null } | null>(null);
+  const [watchNote, setWatchNote] = useState<{ id: string; note: string | null } | null>(null);
 
   useEffect(() => {
     if (!connected) return;
@@ -117,6 +119,8 @@ export default function App() {
 
   useEffect(() => {
     if (owner) reload();
+    // A phone whose notification subscription expired gets a fresh one quietly.
+    if (owner) repairPush().catch(() => undefined);
   }, [owner, reload]);
 
   useEffect(() => {
@@ -236,7 +240,13 @@ export default function App() {
     );
   } else if (parts[0] === "new") {
     title = "New route";
-    screen = <WatchForm prefs={data.prefs} onCancel={() => go("/")} onSaved={async (id) => { await reload(); go(`/watch/${id}`); }} />;
+    screen = (
+      <WatchForm
+        prefs={data.prefs}
+        onCancel={() => go("/")}
+        onSaved={async (id, note) => { setWatchNote({ id, note }); await reload(); go(`/watch/${id}`); }}
+      />
+    );
   } else if (watch && parts[2] === "edit") {
     title = "Edit route";
     screen = (
@@ -244,7 +254,7 @@ export default function App() {
         watch={watch}
         prefs={data.prefs}
         onCancel={() => go(`/watch/${watch.id}`)}
-        onSaved={async () => { await reload(); go(`/watch/${watch.id}`); }}
+        onSaved={async (id, note) => { setWatchNote({ id, note }); await reload(); go(`/watch/${id}`); }}
       />
     );
   } else if (watch) {
@@ -255,6 +265,7 @@ export default function App() {
         watch={watch}
         best={data.best.find((b) => b.watch_id === watch.id)}
         prefs={data.prefs}
+        note={watchNote?.id === watch.id ? watchNote.note : null}
         onEdit={() => go(`/watch/${watch.id}/edit`)}
         onChanged={reload}
         onDeleted={async () => { await reload(); go("/"); }}

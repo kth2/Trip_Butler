@@ -114,3 +114,83 @@ def test_push_keys_created_once_and_private_key_marked_secret(store):
     assert len(pub) > 80 and priv.startswith("-----BEGIN PRIVATE KEY-----")
     assert store.config["vapid_private_key"][1] is True and store.config["vapid_public_key"][1] is False
     assert ensure_keys(store) == (pub, priv)
+
+
+def test_target_price_is_buy_even_on_the_first_search():
+    s = score_observation(obs(480), [], PREFS, None, target_myr=500)
+    assert s.verdict == "buy" and s.target_hit
+    assert any("target of RM500" in r for r in s.reasons)
+    assert score_observation(obs(520), [], PREFS, None, target_myr=500).verdict == "not_enough_data"
+    # Above the target the usual history rule still decides.
+    hist = history(range(300, 600, 10))
+    assert score_observation(obs(320), hist, PREFS, None, target_myr=200).verdict == "buy"
+    assert not score_observation(obs(320), hist, PREFS, None, target_myr=200).target_hit
+
+
+def test_target_compares_the_adjusted_price():
+    # RM480 fare + RM40 for one stop = RM520, over a RM500 target.
+    assert score_observation(obs(480, stops=1), [], PREFS, None, target_myr=500).verdict != "buy"
+
+
+def test_crossing_the_target_alerts_even_in_quiet_time(store):
+    w = store.add_watch(destination="BKK")
+    store.subs = [{"id": "s1", "endpoint": "e", "p256dh": "k", "auth": "a"}]
+    sent = []
+    pusher = WebPusher(store, sender=lambda sub, payload: sent.append(payload))
+    prefs = store.get_preferences()
+    first = store.insert_observations([obs(700)])
+    # A history-based Buy alert an hour ago at RM600 (above the target).
+    store.create_alert({"watch_id": w["id"], "price": 600, "created_at": (NOW - timedelta(hours=1)).isoformat()})
+    new = store.insert_observations([obs(590)])
+    result = score_and_alert(store, prefs, w["id"], None, None, new, NOW, pusher, target_myr=595)
+    assert result["alert"]["title"].startswith("Target price: KUL→BKK RM590")
+    assert len(sent) == 1
+    # Under the target again within quiet time: no repeat.
+    again = store.insert_observations([obs(585)])
+    assert score_and_alert(store, prefs, w["id"], None, None, again, NOW, pusher, target_myr=595)["alert"] is None
+    assert first  # history row kept
+    # Alerts switched off: nothing, target or not.
+    off = {**prefs, "alerts_enabled": False}
+    w2 = store.add_watch(destination="BKK")
+    assert score_and_alert(store, off, w2["id"], None, None, store.insert_observations([obs(500)]), NOW, pusher, target_myr=595)["alert"] is None
+
+
+def test_push_subject_is_a_bare_origin():
+    from butler_collector.push import vapid_subject
+
+    # Push services refuse a subject with a path: this stopped every notification.
+    assert vapid_subject("https://kth2.github.io/Trip_Butler/") == "https://kth2.github.io"
+    assert vapid_subject("mailto:me@example.com") == "mailto:me@example.com"
+    assert vapid_subject(None) == "https://github.com"
+
+
+def test_real_push_signing_accepts_the_app_address(store, monkeypatch):
+    """Runs pywebpush's own signing with the app's address, sending nothing."""
+    import pywebpush
+
+    calls = []
+
+    class Resp:
+        status_code = 201
+        text = ""
+        headers: dict = {}
+
+    def fake_post(url, data=None, headers=None, timeout=None, **kw):
+        calls.append(headers)
+        return Resp()
+
+    monkeypatch.setattr(pywebpush.requests, "post", fake_post)
+    monkeypatch.setenv("APP_URL", "https://kth2.github.io/Trip_Butler/")
+    from cryptography.hazmat.primitives.asymmetric import ec
+    import base64
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    from cryptography.hazmat.primitives import serialization
+
+    p256dh = base64.urlsafe_b64encode(
+        key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    ).decode().rstrip("=")
+    auth = base64.urlsafe_b64encode(b"0123456789abcdef").decode().rstrip("=")
+    store.subs = [{"id": "s1", "endpoint": "https://fcm.googleapis.com/fcm/send/abc", "p256dh": p256dh, "auth": auth}]
+    assert WebPusher(store).send({"title": "x"}) == 1
+    assert "vapid" in calls[0]["Authorization"].lower()

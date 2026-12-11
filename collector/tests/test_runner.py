@@ -111,3 +111,30 @@ def test_scoring_failure_never_loses_prices(store, monkeypatch):
     stats = run(store, FakeSource())
     assert len(store.observations) == 6
     assert stats.status == "partial" and "scoring" in stats.errors[0]["error"]
+
+
+def test_route_saved_during_a_run_is_searched_before_it_ends(store, monkeypatch):
+    """The app starts a run when a route is saved; if one is already busy,
+    that run picks the new route up instead of leaving it for hours."""
+    from butler_collector import cli
+
+    first = store.add_watch(destination="BKK", check_interval_hours=6)
+    source = FakeSource()
+    added = {}
+    real_search = source.search
+
+    def search(q):
+        if not added:  # the person saves a new route while the first one is searched
+            added["w"] = store.add_watch(destination="NRT", check_interval_hours=6)
+        return real_search(q)
+
+    source.search = search
+    monkeypatch.setattr(cli, "_store", lambda: store)
+    monkeypatch.setattr(cli, "_source", lambda: source)
+    monkeypatch.setattr(cli, "explore", lambda *a: None)
+    monkeypatch.setattr(cli, "hotels", lambda *a: None)
+    store.update_preferences({"request_delay_seconds": 0})
+    assert cli.main(["run", "--trigger", "dispatch:app"]) == 0
+    checked = {store.watches[first["id"]]["last_checked_at"] is not None, store.watches[added["w"]["id"]]["last_checked_at"] is not None}
+    assert checked == {True}
+    assert {o["destination"] for o in store.observations} == {"BKK", "NRT"}

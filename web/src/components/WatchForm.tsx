@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { startCollector } from "../lib/collector";
 import { must, supabase } from "../lib/supabase";
 import type { Preferences, Watch } from "../lib/types";
 import { formFromWatch, rowFromForm, validate, type WatchFormState } from "../lib/watchForm";
@@ -22,6 +23,7 @@ const STOPS = [
 ] as const;
 const INTERVALS = [
   ["", "My default"],
+  ["3", "Every 3 hours"],
   ["6", "Every 6 hours"],
   ["12", "Every 12 hours"],
   ["24", "Daily"],
@@ -35,7 +37,8 @@ export function WatchForm({
 }: {
   watch?: Watch;
   prefs: Preferences | null;
-  onSaved: (id: string) => void;
+  /** note: what happened to the instant search, to show on the route page. */
+  onSaved: (id: string, note: string | null) => void;
   onCancel: () => void;
 }) {
   const [f, setF] = useState<WatchFormState>(formFromWatch(watch));
@@ -55,6 +58,8 @@ export function WatchForm({
     setError(null);
     try {
       const row = rowFromForm(f);
+      // Until the database update adds the column, only send a target when one is set.
+      if (row.target_price_myr == null && !(watch && "target_price_myr" in watch)) delete row.target_price_myr;
       if (watch) {
         // Search the edited route on the next run, starting from the beginning of its window.
         must(
@@ -63,12 +68,13 @@ export function WatchForm({
             .update({ ...row, updated_at: new Date().toISOString(), next_check_at: new Date().toISOString(), search_cursor: 0 })
             .eq("id", watch.id),
         );
-        onSaved(watch.id);
+        onSaved(watch.id, await startCollector());
       } else {
         const created = must(
           await supabase().from("watches").insert({ ...row, next_check_at: new Date().toISOString() }).select("id").single(),
         ) as { id: string };
-        onSaved(created.id);
+        // Search it now instead of waiting for the next scheduled check.
+        onSaved(created.id, await startCollector());
       }
     } catch (e) {
       setError((e as Error).message);
@@ -140,6 +146,18 @@ export function WatchForm({
             placeholder={prefs?.budget_myr ? String(prefs.budget_myr) : "flexible"}
             value={f.budget_myr}
             onChange={(e) => set("budget_myr", e.target.value.replace(/[^\d.]/g, ""))}
+          />
+        </Field>
+        <Field
+          label="Alert me at (RM, optional)"
+          hint="Your buy price for the whole group. When a fare is at or under it you get a Buy alert on your phone straight away, even on the first search."
+        >
+          <input
+            className="input"
+            inputMode="decimal"
+            placeholder="e.g. 1200"
+            value={f.target_price_myr}
+            onChange={(e) => set("target_price_myr", e.target.value.replace(/[^\d.]/g, ""))}
           />
         </Field>
         <Field label="Name (optional)">
@@ -248,7 +266,7 @@ export function WatchForm({
           Cancel
         </button>
         <button className="btn-primary" onClick={save} disabled={busy}>
-          {busy ? "Saving…" : watch ? "Save" : "Start watching"}
+          {busy ? "Saving…" : watch ? "Save and search" : "Search and watch"}
         </button>
       </div>
     </div>

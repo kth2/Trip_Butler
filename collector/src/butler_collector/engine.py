@@ -18,6 +18,9 @@ Rules (all numbers come from preferences):
      min_comparable_medium+, otherwise Low and the verdict is "not enough data".
   5. Verdict: Buy when percentile <= buy_percentile and (no budget, or adjusted
      price within budget). Otherwise Wait.
+  6. Target price: when a route has one and the adjusted price is at or under
+     it, the verdict is Buy straight away, even on the very first search with
+     no history yet. The target is your own line, so it wins over rule 5.
 
 Scores are written to flight_scores (never to the observations), tagged with
 ENGINE_VERSION, so changing the rules means re-running, not migrating.
@@ -85,6 +88,7 @@ class Score:
     verdict: str
     confidence: str
     reasons: list[str]
+    target_hit: bool = False
 
     def row(self) -> dict[str, Any]:
         return {
@@ -100,6 +104,22 @@ class Score:
 
 
 def score_observation(
+    o: dict[str, Any],
+    comparables: list[dict[str, Any]],
+    prefs: dict[str, Any],
+    budget_myr: float | None,
+    target_myr: float | None = None,
+) -> Score:
+    s = _score_by_history(o, comparables, prefs, budget_myr)
+    if target_myr is None or s.adjusted_price_myr is None or s.adjusted_price_myr > target_myr:
+        return s
+    s.reasons.append(f"At or under your target of {fmt_myr(target_myr)}, so: Buy.")
+    s.verdict = "buy"
+    s.target_hit = True
+    return s
+
+
+def _score_by_history(
     o: dict[str, Any],
     comparables: list[dict[str, Any]],
     prefs: dict[str, Any],
@@ -169,7 +189,7 @@ def should_alert(
 def alert_text(o: dict[str, Any], s: Score, watch_name: str | None) -> tuple[str, str]:
     d1 = str(o["depart_date"])[:10]
     dates = d1 + (f" to {str(o['return_date'])[:10]}" if o.get("return_date") else "")
-    title = f"Buy: {o['origin']}→{o['destination']} {fmt_myr(float(o['price']))}"
+    title = f"{'Target price' if s.target_hit else 'Buy'}: {o['origin']}→{o['destination']} {fmt_myr(float(o['price']))}"
     if watch_name:
         title += f" ({watch_name})"
     airlines = ", ".join(o.get("airlines") or [])
@@ -187,6 +207,7 @@ def score_and_alert(
     now: datetime,
     pusher: Any | None = None,
     airlines: tuple[Any, Any] = ((), ()),
+    target_myr: float | None = None,
 ) -> dict[str, Any]:
     """Score this check's observations for one watch, and raise an alert for the best Buy.
 
@@ -208,7 +229,7 @@ def score_and_alert(
             if only or blocked:
                 found = [c for c in found if airlines_allowed(c.get("airlines"), only, blocked)]
             cache[key] = found
-        scores.append((o, score_observation(o, cache[key], prefs, budget_myr)))
+        scores.append((o, score_observation(o, cache[key], prefs, budget_myr, target_myr)))
 
     store.upsert_scores([s.row() for _, s in scores])
 
@@ -216,7 +237,12 @@ def score_and_alert(
     if not buys:
         return {"scored": len(scores), "alert": None}
     o, s = min(buys, key=lambda p: p[1].adjusted_price_myr)
-    if not should_alert(float(o["price"]), store.last_alert(watch_id), prefs, now):
+    last = store.last_alert(watch_id)
+    # The first time a fare crosses your target always alerts, quiet time or not.
+    crossed = s.target_hit and target_myr is not None and (
+        not last or last.get("price") is None or float(last["price"]) > target_myr
+    )
+    if not (crossed and prefs.get("alerts_enabled", True)) and not should_alert(float(o["price"]), last, prefs, now):
         return {"scored": len(scores), "alert": None}
     title, body = alert_text(o, s, watch_name)
     score_id = store.score_id(o["id"], ENGINE_VERSION)

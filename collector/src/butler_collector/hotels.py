@@ -374,7 +374,8 @@ def run_hotels(
     for w in watches:
         wid = str(w["id"])
         stats["checked"] += 1
-        interval = int(w.get("check_interval_hours") or prefs["check_interval_hours"])
+        # Hotel prices move slowly: at least 6 hours apart, even when flights are checked more often.
+        interval = max(6, int(w.get("check_interval_hours") or prefs["check_interval_hours"]))
         moved = follow_flight(store, w, prefs, today)
         if moved:
             w.update(moved)

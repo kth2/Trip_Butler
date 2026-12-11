@@ -76,6 +76,8 @@ export interface Watch {
   baggage: Baggage | null;
   checked_bags: number | null;
   budget_myr: number | null;
+  /** Alert as soon as a fare is at or under this (RM). */
+  target_price_myr?: number | null;
   check_interval_hours: number | null;
   next_check_at: string;
   search_cursor?: number;

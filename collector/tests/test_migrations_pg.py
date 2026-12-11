@@ -124,7 +124,7 @@ def test_interval_below_three_hours_rejected(psql):
         psql(f"update watches set check_interval_hours = 1 where id = '{wid}'")
     # Exactly one interval rule per table: the old 6-hour ones are gone.
     for t in ("preferences", "watches", "hotel_watches"):
-        n = psql(f"select count(*) from pg_constraint where conrelid = '{t}'::regclass and pg_get_constraintdef(oid) like '%check_interval_hours%'")
+        n = psql(f"select count(*) from pg_constraint where conrelid = '{t}'::regclass and contype = 'c' and pg_get_constraintdef(oid) like '%check_interval_hours%'")
         assert n == "1", t
     psql(f"delete from watches where id = '{wid}'")
 

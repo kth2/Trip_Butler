@@ -23,6 +23,9 @@ from butler_collector.models import (
     parse_date,
 )
 
+# Each check is several Google Flights searches, so not more often than this.
+MIN_INTERVAL_HOURS = 3
+
 
 class WatchConfigError(ValueError):
     """The watch cannot be searched until a setting is fixed."""
@@ -124,8 +127,8 @@ def resolve_watch(
         raise WatchConfigError(f"Unknown baggage '{baggage}'.")
 
     interval = int(values["check_interval_hours"])
-    if interval < 6:
-        raise WatchConfigError("Check interval must be at least 6 hours.")
+    if interval < MIN_INTERVAL_HOURS:
+        raise WatchConfigError(f"Check interval must be at least {MIN_INTERVAL_HOURS} hours.")
 
     if trip_type == "round_trip":
         nights = nights_options(
@@ -135,6 +138,7 @@ def resolve_watch(
         nights = []
 
     budget = values["budget_myr"]
+    target = watch.get("target_price_myr")
     only, blocked = airline_rules(watch, prefs)
     return ResolvedWatch(
         id=wid,
@@ -158,4 +162,5 @@ def resolve_watch(
         search_cursor=int(watch.get("search_cursor") or 0),
         airlines_only=only,
         airlines_blocked=blocked,
+        target_price_myr=float(target) if target is not None and float(target) > 0 else None,
     )

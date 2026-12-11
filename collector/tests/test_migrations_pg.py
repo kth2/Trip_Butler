@@ -114,9 +114,27 @@ def test_seeded_malaysian_airports(psql):
     assert psql("select country_code from airports where iata_code='SIN'") == "SG"
 
 
-def test_interval_below_six_hours_rejected(psql):
+def test_interval_below_three_hours_rejected(psql):
     with pytest.raises(subprocess.CalledProcessError):
-        psql("update preferences set check_interval_hours = 1")
+        psql("update preferences set check_interval_hours = 2")
+    psql("update preferences set check_interval_hours = 3")
+    psql("update preferences set check_interval_hours = 12")
+    wid = psql("insert into watches (destination, check_interval_hours) values ('NRT', 3) returning id").splitlines()[0]
+    with pytest.raises(subprocess.CalledProcessError):
+        psql(f"update watches set check_interval_hours = 1 where id = '{wid}'")
+    # Exactly one interval rule per table: the old 6-hour ones are gone.
+    for t in ("preferences", "watches", "hotel_watches"):
+        n = psql(f"select count(*) from pg_constraint where conrelid = '{t}'::regclass and pg_get_constraintdef(oid) like '%check_interval_hours%'")
+        assert n == "1", t
+    psql(f"delete from watches where id = '{wid}'")
+
+
+def test_target_price_column(psql):
+    wid = psql("insert into watches (destination, target_price_myr) values ('HND', 899) returning id").splitlines()[0]
+    assert psql(f"select target_price_myr from watches where id = '{wid}'") == "899.00"
+    with pytest.raises(subprocess.CalledProcessError):
+        psql(f"update watches set target_price_myr = 0 where id = '{wid}'")
+    psql(f"delete from watches where id = '{wid}'")
 
 
 def test_collector_rows_insert_cleanly(psql):
@@ -219,6 +237,27 @@ def test_explore_tables_and_check_now(psql):
     psql("insert into app_config (key, value) values ('github_repo', 'kth2/Trip_Butler')")
     # pg_net isn't installed in this test database.
     assert psql(as_user(OWNER, "select run_collector_now()")).splitlines()[-1] == "unavailable"
+    status = json.loads(psql(as_user(OWNER, "select collector_start_status()")).splitlines()[-1])
+    assert status == {"token_saved": True, "last_start_at": None, "http_status": None, "error": None}
+    assert psql(as_user(STRANGER, "select collector_start_status() is null")).splitlines()[-1] == "t"
+
+    # A stand-in for pg_net: the request is kept, and GitHub's answer is shown.
+    psql("""
+      create schema net;
+      create table net._http_response (id bigint primary key, status_code int, error_msg text);
+      create sequence net.req_seq;
+      create function net.http_post(url text, body jsonb, headers jsonb) returns bigint
+        language sql as $$ select nextval('net.req_seq') $$;
+    """)
+    try:
+        assert psql(as_user(OWNER, "select run_collector_now()")).splitlines()[-1] == "started"
+        assert psql(as_user(OWNER, "select run_collector_now()")).splitlines()[-1] == "recently_started"
+        req = psql("select value from app_config where key = 'last_dispatch_request'")
+        psql(f"insert into net._http_response values ({req}, 401, null)")
+        status = json.loads(psql(as_user(OWNER, "select collector_start_status()")).splitlines()[-1])
+        assert status["http_status"] == 401 and status["last_start_at"]
+    finally:
+        psql("drop schema net cascade; delete from app_config where key in ('last_dispatch_at', 'last_dispatch_request')")
 
 
 def test_hotel_tables_views_and_privacy(psql):

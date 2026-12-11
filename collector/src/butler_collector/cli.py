@@ -130,6 +130,8 @@ def watch_fields_from_args(a: argparse.Namespace) -> dict[str, Any]:
             fields[key] = getattr(a, key)
     if a.interval is not None:
         fields["check_interval_hours"] = a.interval
+    if getattr(a, "target", None) is not None:
+        fields["target_price_myr"] = a.target
     if a.cabin:
         fields["cabin"] = a.cabin
     if a.max_stops:
@@ -214,6 +216,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     from butler_collector.runner import run_once
 
     import os
+    import time
 
     store = _store()
     source = _source()
@@ -223,15 +226,28 @@ def cmd_run(a: argparse.Namespace) -> int:
         if repo:  # lets the app's "Check now" button start this workflow
             store.set_config("github_repo", repo, secret=False)
         explore(store, source)
-    stats = run_once(
-        store,
-        source,
-        pusher=None if a.dry_run else WebPusher(store),
-        trigger=a.trigger,
-        max_watches=a.max_watches,
-        deadline_seconds=a.max_minutes * 60 if a.max_minutes else None,
-        dry_run=a.dry_run,
-    )
+    stats = None
+    started = time.monotonic()
+    budget = a.max_minutes * 60 if a.max_minutes else None
+    # A route saved while this run was busy is searched before it ends, so a
+    # new route never waits for the next scheduled check. Each pass only takes
+    # routes that are due, and a checked route is not due again for hours.
+    for _ in range(1 if a.dry_run else 4):
+        left = None if budget is None else budget - (time.monotonic() - started)
+        if left is not None and left < 60:
+            break
+        more = run_once(
+            store,
+            source,
+            pusher=None if a.dry_run else WebPusher(store),
+            trigger=a.trigger,
+            max_watches=a.max_watches,
+            deadline_seconds=left,
+            dry_run=a.dry_run,
+        )
+        if more is None:
+            break
+        stats = more if stats is None else stats.merge(more)
     if not a.dry_run:
         explore(store, source)  # anything asked for while this run was busy
     hotels(store, a, None if a.dry_run else WebPusher(store))
@@ -448,7 +464,8 @@ def _add_watch_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--max-stops", dest="max_stops", choices=MAX_STOPS)
     p.add_argument("--baggage", choices=BAGGAGE)
     p.add_argument("--checked-bags", dest="checked_bags", type=int)
-    p.add_argument("--interval", type=int, help="Check interval in hours (6 or more)")
+    p.add_argument("--interval", type=int, help="Check interval in hours (3 or more)")
+    p.add_argument("--target", type=float, help="Alert as soon as a fare is at or under this many RM")
     p.add_argument("--budget", type=float, help="Budget in MYR for this watch")
     p.add_argument("--name")
 

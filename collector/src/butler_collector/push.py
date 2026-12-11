@@ -12,6 +12,7 @@ import logging
 import os
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlsplit
 
 log = logging.getLogger(__name__)
 
@@ -43,10 +44,22 @@ def ensure_keys(store: Any) -> tuple[str, str]:
     return public, private
 
 
+def vapid_subject(url: str | None) -> str:
+    """The contact the push services see. It must be a mailto: address or a
+    bare https://host: a link with a path (like the app's own address) is
+    refused, and then no notification goes out at all."""
+    if url and url.startswith("mailto:"):
+        return url
+    parts = urlsplit(url or "")
+    if parts.scheme == "https" and parts.hostname:
+        return f"https://{parts.hostname}"
+    return "https://github.com"
+
+
 class WebPusher:
     def __init__(self, store: Any, subject: str | None = None, sender: Any | None = None):
         self.store = store
-        self.subject = subject or os.environ.get("APP_URL") or "https://github.com"
+        self.subject = vapid_subject(subject or os.environ.get("APP_URL"))
         self._sender = sender
         self._private: str | None = None
 

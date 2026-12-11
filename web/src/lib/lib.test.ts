@@ -4,6 +4,7 @@ import { buildChart } from "./chart";
 import { normalizeUrl } from "./supabase";
 import { ago, day, money, nightsBetween, tripDates } from "./format";
 import { formFromWatch, rowFromForm, validate } from "./watchForm";
+import { searchPending, startStatusText } from "./collector";
 
 describe("format", () => {
   it("shows ringgit", () => {
@@ -55,9 +56,10 @@ describe("watch form", () => {
     expect(row.trip_type).toBe("round_trip");
   });
   it("keeps what was set", () => {
-    const f = { ...formFromWatch(), destination: "NRT", origins: ["KUL", "PEN"], adults: "2", nights_min: "5", budget_myr: "3500", check_interval_hours: "6" };
+    const f = { ...formFromWatch(), destination: "NRT", origins: ["KUL", "PEN"], adults: "2", nights_min: "5", budget_myr: "3500", target_price_myr: "2800", check_interval_hours: "6" };
     const row = rowFromForm(f);
-    expect(row).toMatchObject({ origins: ["KUL", "PEN"], adults: 2, trip_nights_min: 5, trip_nights_max: 5, budget_myr: 3500, check_interval_hours: 6 });
+    expect(row).toMatchObject({ origins: ["KUL", "PEN"], adults: 2, trip_nights_min: 5, trip_nights_max: 5, budget_myr: 3500, target_price_myr: 2800, check_interval_hours: 6 });
+    expect(formFromWatch(row).target_price_myr).toBe("2800");
   });
   it("catches mistakes", () => {
     const base = { ...formFromWatch(), destination: "NRT" };
@@ -66,7 +68,9 @@ describe("watch form", () => {
     expect(validate({ ...base, depart_from: "2027-03-10" })).toMatch(/both/);
     expect(validate({ ...base, depart_from: "2027-03-10", depart_to: "2027-03-01" })).toMatch(/before/);
     expect(validate({ ...base, nights_min: "7", nights_max: "3" })).toMatch(/longer/);
-    expect(validate({ ...base, check_interval_hours: "2" })).toMatch(/6 hours/);
+    expect(validate({ ...base, check_interval_hours: "2" })).toMatch(/3 hours/);
+    expect(validate({ ...base, check_interval_hours: "3" })).toBeNull();
+    expect(validate({ ...base, target_price_myr: "0" })).toMatch(/Target/);
   });
   it("one way drops trip length", () => {
     const row = rowFromForm({ ...formFromWatch(), destination: "BKK", trip_type: "one_way", nights_min: "5" });
@@ -128,5 +132,25 @@ describe("airlines", () => {
     const own = rowFromForm({ ...base, airlines_custom: true, airlines_blocked: ["AK"] });
     expect(own).toMatchObject({ airlines_only: [], airlines_blocked: ["AK"] });
     expect(formFromWatch({ airlines_blocked: [] }).airlines_custom).toBe(true);
+  });
+});
+
+describe("instant search", () => {
+  const status = { token_saved: true, last_start_at: "2026-12-11T05:00:00Z", http_status: 204, error: null };
+  it("explains what GitHub answered", () => {
+    expect(startStatusText(null)).toBeNull();
+    expect(startStatusText({ ...status, token_saved: false })).toMatchObject({ ok: false, text: expect.stringMatching(/No GitHub token/) });
+    expect(startStatusText(status)).toMatchObject({ ok: true });
+    expect(startStatusText({ ...status, http_status: 401 })?.text).toMatch(/expired/);
+    expect(startStatusText({ ...status, http_status: 403 })?.text).toMatch(/Read and write/);
+    expect(startStatusText({ ...status, http_status: null })).toMatchObject({ ok: true });
+    expect(startStatusText({ ...status, http_status: null, error: "timeout" })).toMatchObject({ ok: false });
+  });
+  it("a new or edited route is waiting for a search", () => {
+    const now = Date.parse("2026-12-11T05:00:00Z");
+    const w = { active: true, next_check_at: "2026-12-11T04:59:00Z", last_checked_at: null };
+    expect(searchPending(w, now)).toBe(true);
+    expect(searchPending({ ...w, next_check_at: "2026-12-11T11:00:00Z" }, now)).toBe(false);
+    expect(searchPending({ ...w, active: false }, now)).toBe(false);
   });
 });

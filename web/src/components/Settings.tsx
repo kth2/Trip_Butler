@@ -4,7 +4,7 @@ import { DEFAULT_SITES, type BookingSite } from "../lib/booking";
 import { KINDS } from "../lib/planner";
 import { must, supabase } from "../lib/supabase";
 import type { Preferences } from "../lib/types";
-import { startCollector } from "./Explore";
+import { startCollector, startStatusText, type StartStatus } from "../lib/collector";
 import { AirlinePicker } from "./AirlinePicker";
 import { OriginChips, useDepartureAirports } from "./AirportPicker";
 import { ErrorBox, Field, Section } from "./ui";
@@ -63,6 +63,11 @@ export function Settings({ prefs, onSaved, onSignOut }: { prefs: Preferences; on
   const [tokenSaved, setTokenSaved] = useState<boolean | null>(null);
   const [token, setToken] = useState("");
   const [runMsg, setRunMsg] = useState<string | null>(null);
+  const [startStatus, setStartStatus] = useState<StartStatus | null>(null);
+  const loadStartStatus = () =>
+    supabase()
+      .rpc("collector_start_status")
+      .then(({ data, error }) => setStartStatus(error ? null : (data as StartStatus | null)));
   const [sites, setSites] = useState<BookingSite[]>(prefs.booking_sites?.length ? prefs.booking_sites : DEFAULT_SITES);
   const countries = (d.departure_countries as string[]) ?? [];
   const departures = useDepartureAirports(countries);
@@ -80,7 +85,8 @@ export function Settings({ prefs, onSaved, onSignOut }: { prefs: Preferences; on
     supabase()
       .rpc("github_token_saved")
       .then(({ data }) => setTokenSaved(!!data));
-  }, []);
+    loadStartStatus();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const saveToken = async () => {
     setRunMsg(null);
@@ -88,7 +94,14 @@ export function Settings({ prefs, onSaved, onSignOut }: { prefs: Preferences; on
     if (error) return setRunMsg(error.message);
     setToken("");
     setTokenSaved(!!token.trim());
-    setRunMsg(token.trim() ? "Token saved. Checks now start on time, and Check now works." : "Token removed.");
+    if (!token.trim()) {
+      setRunMsg("Token removed.");
+    } else {
+      // Try it straight away, so a token GitHub refuses shows up here now.
+      setRunMsg(`Token saved. ${await startCollector()}`);
+      setTimeout(loadStartStatus, 6000);
+    }
+    loadStartStatus();
   };
 
   const set = (k: string, v: Draft[string]) => {
@@ -243,6 +256,7 @@ export function Settings({ prefs, onSaved, onSignOut }: { prefs: Preferences; on
           </Field>
           <Field label="Check prices">
             <select className="input" value={String(d.check_interval_hours)} onChange={(e) => set("check_interval_hours", e.target.value)}>
+              <option value="3">Every 3 hours</option>
               <option value="6">Every 6 hours</option>
               <option value="12">Every 12 hours</option>
               <option value="24">Daily</option>
@@ -337,12 +351,28 @@ export function Settings({ prefs, onSaved, onSignOut }: { prefs: Preferences; on
 
       <Section title="Collector">
         <div className="grid grid-cols-2 gap-3">{num("load")}</div>
-        <button className="btn-ghost w-full" onClick={async () => setRunMsg(await startCollector())}>
+        {(() => {
+          const st = startStatusText(startStatus);
+          return st ? (
+            <p
+              className={`rounded-xl p-3 text-sm ${st.ok ? "bg-emerald-50 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200" : "bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-200"}`}
+            >
+              {st.text}
+            </p>
+          ) : null;
+        })()}
+        <button
+          className="btn-ghost w-full"
+          onClick={async () => {
+            setRunMsg(await startCollector());
+            setTimeout(loadStartStatus, 6000);
+          }}
+        >
           Check prices now
         </button>
         <Field
           label={tokenSaved ? "GitHub token: saved" : "GitHub token"}
-          hint="Lets the app start the price checker on schedule and on demand. Stored in your database and never shown again."
+          hint="Lets the app search a new route the moment you save it, run Check now, and check prices every hour on time. Make a fine-grained token on GitHub for the Trip_Butler repository with Actions: Read and write. Stored in your database and never shown again."
         >
           <div className="flex gap-2">
             <input

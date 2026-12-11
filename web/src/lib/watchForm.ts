@@ -19,6 +19,7 @@ export interface WatchFormState {
   baggage: "" | Baggage;
   checked_bags: string;
   budget_myr: string;
+  target_price_myr: string;
   check_interval_hours: string;
   /** false: follow the airline choice in Settings. */
   airlines_custom: boolean;
@@ -47,6 +48,7 @@ export function formFromWatch(w?: Partial<Watch>): WatchFormState {
     baggage: w?.baggage ?? "",
     checked_bags: s(w?.checked_bags),
     budget_myr: s(w?.budget_myr),
+    target_price_myr: s(w?.target_price_myr),
     check_interval_hours: s(w?.check_interval_hours),
     airlines_custom: w?.airlines_only != null || w?.airlines_blocked != null,
     airlines_only: w?.airlines_only ?? [],
@@ -68,13 +70,15 @@ export function validate(f: WatchFormState): string | null {
   const nmax = int(f.nights_max);
   if (nmin !== null && nmax !== null && nmin > nmax) return "Shortest trip is longer than the longest.";
   const iv = int(f.check_interval_hours);
-  if (iv !== null && iv < 6) return "Check every 6 hours or less often.";
+  if (iv !== null && iv < 3) return "Check every 3 hours or less often.";
   for (const [label, v] of [["Adults", f.adults], ["Children", f.children], ["Infants", f.infants_in_seat], ["Lap infants", f.infants_on_lap]] as const) {
     const n = int(v);
     if (n !== null && (n < 0 || n > 9 || Number.isNaN(n))) return `${label} must be 0 to 9.`;
   }
   const b = num(f.budget_myr);
   if (b !== null && (Number.isNaN(b) || b <= 0)) return "Budget must be more than zero.";
+  const t = num(f.target_price_myr);
+  if (t !== null && (Number.isNaN(t) || t <= 0)) return "Target price must be more than zero.";
   return null;
 }
 
@@ -100,6 +104,7 @@ export function rowFromForm(f: WatchFormState): Partial<Watch> {
     baggage: opt(f.baggage),
     checked_bags: int(f.checked_bags),
     budget_myr: num(f.budget_myr),
+    target_price_myr: num(f.target_price_myr),
     check_interval_hours: int(f.check_interval_hours),
     airlines_only: f.airlines_custom ? f.airlines_only : null,
     airlines_blocked: f.airlines_custom ? f.airlines_blocked : null,

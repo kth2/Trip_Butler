@@ -138,6 +138,7 @@ def run_once(
                     result = score_and_alert(
                         store, prefs, wid, resolved.name, resolved.budget_myr, inserted, now, pusher,
                         airlines=(resolved.airlines_only, resolved.airlines_blocked),
+                        target_myr=resolved.target_price_myr,
                     )
                     stats.scored += result["scored"]
                     if result["alert"]:

@@ -20,6 +20,7 @@ on:
           - try-search
           - try-explore
           - try-hotels
+          - test-notification
       to:
         description: "Destination airport code (add-watch, try-search), e.g. BKK"
         required: false
@@ -95,6 +96,7 @@ jobs:
               read -r -a pairs <<< "$SETTINGS"
               butler settings set "${pairs[@]}" ;;
             list-airports) butler airports ;;
+            test-notification) butler push-test ;;
             try-search)
               args=(try --from "$FROM" --to "$TO")
               if [[ "$DATES" == *..* ]]; then

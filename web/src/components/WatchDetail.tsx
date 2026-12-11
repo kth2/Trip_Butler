@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { searchPending, startCollector } from "../lib/collector";
 import { airlinesLabel, day, duration, money, nightsBetween, stopsLabel, tripDates } from "../lib/format";
 import { must, supabase } from "../lib/supabase";
 import type { BestCurrent, DailyPrice, HotelBest, HotelWatch, Observation, Preferences, Watch } from "../lib/types";
@@ -18,7 +19,9 @@ export function WatchDetail({
   hotels = [],
   hotelBest = [],
   onAddHotel,
+  note = null,
 }: {
+  note?: string | null;
   hotels?: HotelWatch[];
   hotelBest?: HotelBest[];
   onAddHotel?: () => void;
@@ -33,6 +36,19 @@ export function WatchDetail({
   const [fares, setFares] = useState<Observation[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [startNote, setStartNote] = useState<string | null>(note);
+  const [polls, setPolls] = useState(0);
+  const pending = searchPending(watch);
+
+  // While a search is under way, look for its prices every few seconds.
+  useEffect(() => {
+    if (!pending || polls >= 30) return;
+    const t = setTimeout(() => {
+      setPolls((n) => n + 1);
+      onChanged();
+    }, 8000);
+    return () => clearTimeout(t);
+  }, [pending, polls, onChanged]);
 
   useEffect(() => {
     let live = true;
@@ -64,7 +80,7 @@ export function WatchDetail({
     return () => {
       live = false;
     };
-  }, [watch.id, watch.destination, watch.trip_type]);
+  }, [watch.id, watch.destination, watch.trip_type, watch.last_checked_at]);
 
   const update = async (fields: Partial<Watch>) => {
     setBusy(true);
@@ -113,6 +129,21 @@ export function WatchDetail({
 
   const budget = watch.budget_myr ?? prefs?.budget_myr ?? null;
 
+  const searchNow = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      must(await supabase().from("watches").update({ next_check_at: new Date().toISOString() }).eq("id", watch.id));
+      setStartNote(await startCollector());
+      setPolls(0);
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-3">
       <div className="card">
@@ -128,6 +159,7 @@ export function WatchDetail({
               const rule = airlineRuleText(watch.airlines_only ?? prefs?.airlines_only, watch.airlines_blocked ?? prefs?.airlines_blocked);
               return rule ? <p className="hint">Airlines: {rule}</p> : null;
             })()}
+            {watch.target_price_myr ? <p className="hint">Alert at {money(watch.target_price_myr)} or less</p> : null}
           </div>
           {best && <VerdictBadge verdict={best.verdict} confidence={best.confidence} />}
         </div>
@@ -165,6 +197,20 @@ export function WatchDetail({
           </p>
         )}
       </div>
+
+      {pending && (
+        <div className="card text-sm">
+          {polls < 30 ? (
+            <div className="flex items-center gap-2 font-medium">
+              <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-brand-600" />
+              {watch.last_checked_at ? "Checking prices again…" : "Searching flights for this route…"}
+            </div>
+          ) : (
+            <p className="font-medium">Still waiting for the search to start.</p>
+          )}
+          {startNote && <p className="hint mt-1">{startNote}</p>}
+        </div>
+      )}
 
       <Section title="Hotels for this trip" note="Watched with the same alerts until you book.">
         {hotels.map((h) => {
@@ -264,9 +310,9 @@ export function WatchDetail({
         <button
           className="btn-ghost w-full"
           disabled={busy}
-          onClick={() => update({ next_check_at: new Date().toISOString() })}
+          onClick={searchNow}
         >
-          Check on the next run
+          Search now
         </button>
       )}
     </div>

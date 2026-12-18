@@ -61,7 +61,7 @@ All of these are on the app's *Settings* screen (stored in the `preferences` row
 | Setting | Meaning | Starting value |
 | --- | --- | --- |
 | `default_origins` | Departure airports used when a route has none | none, choose on first use |
-| `departure_countries` | Countries whose airports you can depart from | Malaysia |
+| `departure_countries` | Countries whose airports show as quick picks (any airport can still be chosen by GPS or typing) | Malaysia |
 | `adults` ✱ `children` ✱ `infants_in_seat` ✱ `infants_on_lap` ✱ | Travellers, priced as a group | 1 adult |
 | `budget_myr` ✱ | Budget per trip in MYR, blank = flexible | flexible |
 | `trip_nights_min` ✱ `trip_nights_max` ✱ | Trip length, blank = flexible | flexible |

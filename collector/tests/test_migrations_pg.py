@@ -343,3 +343,24 @@ def test_old_alerts_dismiss_themselves(psql):
     assert psql("select dismiss_stale_alerts()") == "0"
     psql("update preferences set alert_auto_dismiss_days = 3")
     psql("delete from alerts")
+
+
+def test_best_by_stops_shows_direct_next_to_one_stop(psql):
+    wid = psql("insert into watches (destination, origins, max_stops) values ('NRT', '{KUL}', 'one_stop') returning id").splitlines()[0]
+    old = psql("insert into collector_runs (source) values ('fli') returning id").splitlines()[0]
+    rid = psql("insert into collector_runs (source) values ('fli') returning id").splitlines()[0]
+
+    def fare(run, price, stops, minutes, out=None, back=None, at="2026-12-18 04:00+00"):
+        raw = "null" if out is None else f"""'{{"outbound": {{"stops": {out}}}, "return": {{"stops": {back}}}}}'"""
+        psql(f"insert into flight_observations (watch_id, run_id, source, origin, destination, trip_type, depart_date, return_date, "
+             f"adults, cabin, price, currency, stops, duration_minutes, raw, observed_at) values ('{wid}', '{run}', 'fli', 'KUL', 'NRT', "
+             f"'round_trip', '2027-03-10', '2027-03-15', 1, 'economy', {price}, 'MYR', {stops}, {minutes}, {raw}, '{at}')")
+
+    fare(old, 100, 0, 400, at="2026-12-17 04:00+00")  # an older check is ignored
+    fare(rid, 900, 2, 1500, 1, 1)
+    fare(rid, 950, 1, 1100, 1, 0)
+    fare(rid, 1400, 0, 880, 0, 0)
+    fare(rid, 1500, 0, 860, 0, 0)
+    got = psql(f"select leg_stops || ':' || price || ':' || fastest_minutes from watch_best_by_stops where watch_id = '{wid}' order by leg_stops")
+    assert got.splitlines() == ["0:1400.00:860", "1:900.00:1100"]
+    assert psql(as_user(STRANGER, "select count(*) from watch_best_by_stops")).splitlines()[-1] == "0"

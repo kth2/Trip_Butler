@@ -2,16 +2,18 @@ import { useEffect, useState } from "react";
 import { searchPending, startCollector } from "../lib/collector";
 import { airlinesLabel, day, duration, money, nightsBetween, stopsLabel, tripDates } from "../lib/format";
 import { must, supabase } from "../lib/supabase";
-import type { BestCurrent, DailyPrice, HotelBest, HotelWatch, Observation, Preferences, Watch } from "../lib/types";
+import type { BestByStops, BestCurrent, DailyPrice, HotelBest, HotelWatch, Observation, Preferences, Watch } from "../lib/types";
 import { hotelLabel, hotelPrice, stayDates } from "./HotelDetail";
 import { PriceChart } from "./PriceChart";
 import { airlineRuleText } from "./AirlinePicker";
 import { routeLabel } from "./Radar";
-import { ErrorBox, Section, Spinner, VerdictBadge } from "./ui";
+import { stopChoices, tradeOff } from "../lib/stops";
+import { ChoiceTags, ErrorBox, Section, Spinner, VerdictBadge } from "./ui";
 
 export function WatchDetail({
   watch,
   best,
+  byStops = [],
   prefs,
   onEdit,
   onChanged,
@@ -27,6 +29,7 @@ export function WatchDetail({
   onAddHotel?: () => void;
   watch: Watch;
   best: BestCurrent | undefined;
+  byStops?: BestByStops[];
   prefs: Preferences | null;
   onEdit: () => void;
   onChanged: () => void;
@@ -39,6 +42,8 @@ export function WatchDetail({
   const [startNote, setStartNote] = useState<string | null>(note);
   const [polls, setPolls] = useState(0);
   const pending = searchPending(watch);
+  const choices = stopChoices(byStops);
+  const choiceNote = tradeOff(choices);
 
   // While a search is under way, look for its prices every few seconds.
   useEffect(() => {
@@ -197,6 +202,35 @@ export function WatchDetail({
           </p>
         )}
       </div>
+
+      {choices.length > 0 && (
+        <Section title="Cheaper or faster?" note={choiceNote ?? "The cheapest fare of each kind from the last check."}>
+          <div className="space-y-3">
+            {choices.map((c) => (
+              <div key={c.row.leg_stops} className="rounded-xl bg-slate-50 p-3 text-sm dark:bg-slate-950">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold">{c.label}</span>
+                  <ChoiceTags cheapest={c.cheapest} fastest={c.fastest} />
+                  <span className="ml-auto text-base font-bold">{money(c.row.price, c.row.currency)}</span>
+                </div>
+                <div className="hint mt-1">
+                  {tripDates(c.row.depart_date, c.row.return_date)} · {duration(c.row.duration_minutes)}
+                  {c.row.stops ? ` · ${stopsLabel(c.row.stops)} in all` : ""}
+                </div>
+                <div className="mt-1">
+                  {airlinesLabel(c.row)}
+                  {c.row.flight_numbers?.length ? <span className="hint"> · {c.row.flight_numbers.join(", ")}</span> : null}
+                </div>
+                {(c.row.booking_url || c.row.verify_url) && (
+                  <a className="mt-1 inline-block font-medium text-brand-600 underline" href={c.row.booking_url ?? c.row.verify_url ?? "#"} target="_blank" rel="noreferrer">
+                    Open on Google Flights
+                  </a>
+                )}
+              </div>
+            ))}
+          </div>
+        </Section>
+      )}
 
       {pending && (
         <div className="card text-sm">

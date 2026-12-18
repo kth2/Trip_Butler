@@ -91,3 +91,21 @@ export function Segmented<T extends string>({
     </div>
   );
 }
+
+/** "Cheapest" / "Fastest" marks on a stop choice. */
+export function ChoiceTags({ cheapest, fastest }: { cheapest: boolean; fastest: boolean }) {
+  return (
+    <>
+      {cheapest && (
+        <span className="chip bg-emerald-100 py-0.5 text-[11px] text-emerald-800 ring-emerald-200 dark:bg-emerald-950 dark:text-emerald-300 dark:ring-emerald-900">
+          Cheapest
+        </span>
+      )}
+      {fastest && (
+        <span className="chip bg-sky-100 py-0.5 text-[11px] text-sky-800 ring-sky-200 dark:bg-sky-950 dark:text-sky-300 dark:ring-sky-900">
+          Fastest
+        </span>
+      )}
+    </>
+  );
+}

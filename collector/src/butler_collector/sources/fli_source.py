@@ -12,7 +12,7 @@ import logging
 from typing import Any, Callable
 
 from butler_collector.models import SearchQuery, airlines_allowed
-from butler_collector.sources.base import SourceError, base_observation
+from butler_collector.sources.base import SourceError, base_observation, keep_choices, leg_stops
 
 log = logging.getLogger(__name__)
 
@@ -202,11 +202,7 @@ def to_observations(
         if not airlines_allowed(airlines, q.airlines_only, q.airlines_blocked):
             continue
         rows.append(row)
-    rows.sort(key=lambda r: r["price"])
-    rows = rows[: q.max_results]
-    for rank, row in enumerate(rows, start=1):
-        row["rank_in_search"] = rank
-    return rows
+    return keep_choices(rows, q.max_results)
 
 
 class FliSource:
@@ -227,7 +223,21 @@ class FliSource:
             raise
         except Exception as e:  # fli raises its own error family; keep the run alive
             raise SourceError(f"{type(e).__name__}: {e}") from e
+        rows = self._rows(query, client, filters, results)
 
+        # "Up to 1 stop" includes direct flights, but Google's cheapest list
+        # (and fli's round-trip pairing of only its top few outbounds) can
+        # leave every direct flight out. One more search for direct flights
+        # only, so the app can show cheaper against faster. Explore keeps one
+        # fare a search and skips this.
+        if query.max_stops != "non_stop" and query.max_results > 1 and not any(leg_stops(r) == 0 for r in rows):
+            direct = self._direct(query, client, filters)
+            if direct:
+                rows = keep_choices(rows + direct, query.max_results)
+        log.info("%s: %d fares", query.label(), len(rows))
+        return rows
+
+    def _rows(self, query: SearchQuery, client: Any, filters: Any, results: Any) -> list[dict[str, Any]]:
         def page(item: Any) -> str | None:
             build = getattr(client, "build_flight_booking_url", None)
             if build is None:
@@ -238,11 +248,25 @@ class FliSource:
             )
 
         rows = to_observations(query, results, verify_url(query), page)
+        # The session of this search, taken now: a later search on the same
+        # client replaces it, and the sellers lookup needs the one it came from.
         session = getattr(client, "_last_session_id", None)
         for r in rows:
             r["_ref"] = (r["_ref"], client, filters, session, query.currency)
-        log.info("%s: %d fares", query.label(), len(rows))
         return rows
+
+    def _direct(self, query: SearchQuery, client: Any, filters: Any) -> list[dict[str, Any]]:
+        """Direct flights only. Never fails the search: the main fares stand."""
+        from fli.models import MaxStops
+
+        only_direct = filters.model_copy(deep=True)
+        only_direct.stops = MaxStops.NON_STOP
+        try:
+            results = client.search(only_direct, top_n=min(self._top_n, 2), currency=query.currency, country="MY")
+            return [r for r in self._rows(query, client, only_direct, results) if leg_stops(r) == 0]
+        except Exception as e:
+            log.info("%s: direct-only search failed: %s", query.label(), e)
+            return []
 
     def _new_client(self):
         from fli.search import SearchFlights

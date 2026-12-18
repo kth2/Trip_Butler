@@ -7,7 +7,7 @@ import { hotelLabel, hotelPrice, stayDates } from "./HotelDetail";
 import { PriceChart } from "./PriceChart";
 import { airlineRuleText } from "./AirlinePicker";
 import { routeLabel } from "./Radar";
-import { stopChoices, tradeOff } from "../lib/stops";
+import { groupFares, stopChoices, tradeOff } from "../lib/stops";
 import { ChoiceTags, ErrorBox, Section, Spinner, VerdictBadge } from "./ui";
 
 export function WatchDetail({
@@ -65,12 +65,12 @@ export function WatchDetail({
         const recent = must(
           await supabase()
             .from("flight_observations")
-            .select("id,run_id,source,origin,destination,depart_date,return_date,price,currency,airlines,stops,duration_minutes,depart_time,observed_at,verify_url,rank_in_search,airline_names,flight_numbers,booking_url,seller_name,seller_is_airline,seller_price,seller_url,sellers")
+            .select("id,run_id,source,origin,destination,depart_date,return_date,price,currency,airlines,stops,duration_minutes,depart_time,observed_at,verify_url,rank_in_search,airline_names,flight_numbers,booking_url,seller_name,seller_is_airline,seller_price,seller_url,sellers,out_stops:raw->outbound->>stops,back_stops:raw->return->>stops")
             .eq("watch_id", watch.id)
             .eq("destination", watch.destination ?? "")
             .eq("trip_type", watch.trip_type)
             .order("observed_at", { ascending: false })
-            .limit(60),
+            .limit(150),
         ) as Observation[];
         const run = recent[0]?.run_id;
         const latest = recent.filter((o) => o.run_id === run).sort((a, b) => a.price - b.price);
@@ -274,35 +274,45 @@ export function WatchDetail({
       </Section>
 
       {fares.length > 0 && (
-        <Section title="Fares from the last check" note="Prices are for your whole group, as quoted. Tap a price to see every seller.">
-          <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-            {fares.slice(0, 15).map((f) => (
-              <li key={f.id} className="flex items-center justify-between gap-3 py-2">
-                <div className="min-w-0 text-sm">
-                  <div className="font-medium">{tripDates(f.depart_date, f.return_date)}</div>
-                  <div className="hint truncate">
-                    {f.origin} · {airlinesLabel(f)} · {stopsLabel(f.stops)} · {duration(f.duration_minutes)}
-                  </div>
-                  {f.seller_name && (
-                    <div className="hint truncate">
-                      Cheapest at {f.seller_name}
-                      {f.seller_is_airline ? " (airline)" : ""}
-                      {f.seller_price !== null && f.seller_price !== undefined ? ` · ${money(f.seller_price, f.currency)}` : ""}
+        <Section title="Fares from the last check" note="The cheapest few of each kind: direct, 1 stop, 2+ stops. Prices are for your whole group, as quoted. Tap a price to see every seller.">
+          <div className="space-y-4">
+            {groupFares(fares).map((g) => (
+              <div key={g.legStops}>
+                <h3 className="text-sm font-semibold">
+                  {g.label}
+                  {g.more > 0 && <span className="hint font-normal"> · cheapest {g.fares.length} of {g.fares.length + g.more}</span>}
+                </h3>
+                <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {g.fares.map((f) => (
+                  <li key={f.id} className="flex items-center justify-between gap-3 py-2">
+                    <div className="min-w-0 text-sm">
+                      <div className="font-medium">{tripDates(f.depart_date, f.return_date)}</div>
+                      <div className="hint truncate">
+                        {f.origin} · {airlinesLabel(f)} · {stopsLabel(f.stops)} · {duration(f.duration_minutes)}
+                      </div>
+                      {f.seller_name && (
+                        <div className="hint truncate">
+                          Cheapest at {f.seller_name}
+                          {f.seller_is_airline ? " (airline)" : ""}
+                          {f.seller_price !== null && f.seller_price !== undefined ? ` · ${money(f.seller_price, f.currency)}` : ""}
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
-                <a
-                  className="shrink-0 font-semibold text-brand-700 dark:text-brand-500"
-                  aria-label="See who sells this fare"
-                  href={f.booking_url ?? f.verify_url ?? "#"}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {money(f.price, f.currency)}
-                </a>
-              </li>
+                    <a
+                      className="shrink-0 font-semibold text-brand-700 dark:text-brand-500"
+                      aria-label="See who sells this fare"
+                      href={f.booking_url ?? f.verify_url ?? "#"}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {money(f.price, f.currency)}
+                    </a>
+                  </li>
+                  ))}
+                </ul>
+              </div>
             ))}
-          </ul>
+          </div>
         </Section>
       )}
 

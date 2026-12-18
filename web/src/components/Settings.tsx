@@ -30,6 +30,7 @@ const NUMERIC: { key: keyof Preferences; label: string; hint?: string; nullable?
   { key: "stop_penalty_myr", label: "Cost of each stop (RM)", hint: "Makes direct flights win ties", section: "engine" },
   { key: "alert_cooldown_hours", label: "Quiet time between alerts (h)", section: "alerts" },
   { key: "alert_min_drop_pct", label: "Alert again sooner if price drops (%)", section: "alerts" },
+  { key: "alert_auto_dismiss_days", label: "Clear alerts after (days)", hint: "0 = keep until you dismiss them", section: "alerts" },
   { key: "stay_checkin_hour", label: "Hotel check-in from (hour)", hint: "24-hour clock, e.g. 15", section: "stay" },
   { key: "stay_checkout_hour", label: "Hotel check-out by (hour)", hint: "e.g. 12", section: "stay" },
   { key: "stay_night_before_hour", label: "Book the night before if landing before (hour)", hint: "0 = never", section: "stay" },

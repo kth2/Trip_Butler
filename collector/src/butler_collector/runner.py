@@ -57,8 +57,9 @@ def run_once(
         log.info("No watches due.")
         return None
 
-    countries = list(prefs.get("departure_countries") or [])
-    eligible = {a["iata_code"] for a in store.departure_airports(countries)}
+    # Any airport may be a departure (picked near you or typed in the app);
+    # departure_countries only sets the app's quick picks.
+    eligible: set[str] = set()
     delay = float(prefs.get("request_delay_seconds") or 0)
 
     stats = RunStats()

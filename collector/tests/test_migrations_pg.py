@@ -331,3 +331,15 @@ def test_trip_flight_times_best_then_booked(psql):
     assert psql(as_user(STRANGER, f"select count(*) from trip_flight_times")).splitlines()[-1] == "0"
     prefs = json.loads(psql("select row_to_json(p) from preferences p"))
     assert (prefs["stay_checkin_hour"], prefs["stay_checkout_hour"], prefs["stay_night_before_hour"], prefs["airport_buffer_minutes"]) == (15, 12, 6, 180)
+
+
+def test_old_alerts_dismiss_themselves(psql):
+    assert psql("select alert_auto_dismiss_days from preferences") == "3"
+    psql("insert into alerts (title, created_at) values ('old', now() - interval '4 days'), ('new', now() - interval '1 day')")
+    assert psql("select dismiss_stale_alerts()") == "1"
+    assert psql("select string_agg(title, ',') from alerts where dismissed_at is null") == "new"
+    psql("update preferences set alert_auto_dismiss_days = 0")
+    psql("insert into alerts (title, created_at) values ('older', now() - interval '9 days')")
+    assert psql("select dismiss_stale_alerts()") == "0"
+    psql("update preferences set alert_auto_dismiss_days = 3")
+    psql("delete from alerts")

@@ -39,6 +39,7 @@ export interface Preferences {
   stop_penalty_myr: number;
   alert_cooldown_hours: number;
   alert_min_drop_pct: number;
+  alert_auto_dismiss_days?: number;
   alerts_enabled: boolean;
   airlines_only: string[];
   airlines_blocked: string[];
@@ -181,6 +182,9 @@ export interface Airport {
   name: string;
   municipality: string | null;
   country_code: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  airport_type?: string | null;
 }
 
 export interface CollectorRun {

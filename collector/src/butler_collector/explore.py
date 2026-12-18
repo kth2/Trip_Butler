@@ -180,7 +180,7 @@ def process_explore_requests(
     if not pending:
         return 0
     prefs = store.get_preferences()
-    eligible = {a["iata_code"] for a in store.departure_airports(list(prefs.get("departure_countries") or []))}
+    eligible: set[str] = set()  # any departure airport is allowed
     today = (now + timedelta(hours=8)).date()
     currency = prefs.get("currency") or "MYR"
     only, blocked = airline_rules(None, prefs)

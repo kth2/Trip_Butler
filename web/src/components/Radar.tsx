@@ -58,7 +58,9 @@ export function Radar({
         watches.map((w) => {
           const b = best.find((x) => x.watch_id === w.id);
           const d = daily.filter((x) => x.watch_id === w.id).slice(-30);
-          const choices = stopChoices(byStops.filter((x) => x.watch_id === w.id));
+          const kinds = byStops.filter((x) => x.watch_id === w.id);
+          const choices = stopChoices(kinds);
+          const noDirect = kinds.length > 0 && !kinds.some((x) => x.leg_stops === 0) && (w.max_stops ?? prefs?.max_stops) !== "non_stop";
           const note = tradeOff(choices);
           return (
             <button key={w.id} className="card block w-full text-left" onClick={() => onOpen(w.id)}>
@@ -89,11 +91,13 @@ export function Radar({
                     </div>
                   ))}
                   {note && <div className="hint">{note}</div>}
+                  {noDirect && <div className="hint">No direct flights in the last check.</div>}
                 </div>
               ) : b && (
                 <div className="hint mt-2">
                   Cheapest last check: {tripDates(b.depart_date, b.return_date)} · {airlinesLabel(b)}{" "}
                   {stopsLabel(b.stops) && `· ${stopsLabel(b.stops)}`}
+                  {noDirect && <div>No direct flights in the last check.</div>}
                 </div>
               )}
               {d.length > 1 && (

@@ -131,3 +131,64 @@ def test_add_sellers_only_asks_for_the_cheapest_and_never_fails():
             raise RuntimeError("boom")
 
     add_sellers(Broken(), [{"price": 1, "_ref": 1}])  # no exception
+
+
+def test_keep_choices_keeps_direct_and_fastest_beyond_the_cheapest():
+    from butler_collector.sources.base import keep_choices, leg_stops
+
+    rows = [
+        {"price": 300, "stops": 2, "duration_minutes": 900, "raw": {"outbound": {"stops": 1}, "return": {"stops": 1}}},
+        {"price": 320, "stops": 1, "duration_minutes": 700},
+        {"price": 500, "stops": 0, "duration_minutes": 260},
+        {"price": 450, "stops": 1, "duration_minutes": 400},
+        {"price": 520, "stops": 0, "duration_minutes": 250},
+    ]
+    assert leg_stops(rows[0]) == 1  # one stop each way is a "1 stop" choice
+    kept = keep_choices(rows, 2)
+    assert [r["price"] for r in kept] == [300, 320, 500, 520]  # cheapest direct, then the fastest
+    assert [r["rank_in_search"] for r in kept] == [1, 2, 3, 4]
+    assert [r["price"] for r in keep_choices(rows[:2], 5)] == [300, 320]
+
+
+class TwoSearchClient:
+    """Answers the first search with 1-stop fares and a direct-only search with a direct one."""
+
+    def __init__(self, direct=True, fail=False):
+        self.calls, self.direct, self.fail = [], direct, fail
+
+    def search(self, filters, top_n, currency, country):
+        from fli.models import MaxStops
+
+        self.calls.append((filters.stops, top_n))
+        self._last_session_id = f"s{len(self.calls)}"
+        if filters.stops == MaxStops.NON_STOP:
+            if self.fail:
+                raise ConnectionError("blocked")
+            return [result(480.0, stops=0)] if self.direct else []
+        return [result(300.0, stops=1), result(350.0, stops=1)]
+
+
+def test_up_to_one_stop_also_fetches_the_cheapest_direct_flight():
+    from fli.models import MaxStops
+
+    q = query(trip_type="one_way", return_date=None, max_results=2)
+    client = TwoSearchClient()
+    rows = FliSource(client=client).search(q)
+    assert [(r["price"], r["stops"]) for r in rows] == [(300.0, 1), (350.0, 1), (480.0, 0)]
+    assert client.calls == [(MaxStops.ONE_STOP_OR_FEWER, 5), (MaxStops.NON_STOP, 2)]
+    # Each fare keeps the session of the search it came from, for the sellers lookup.
+    assert [r["_ref"][3] for r in rows] == ["s1", "s1", "s2"]
+
+
+def test_direct_search_is_skipped_or_harmless():
+    q = query(trip_type="one_way", return_date=None)
+    for client, want in ((TwoSearchClient(direct=False), 2), (TwoSearchClient(fail=True), 2)):
+        assert len(FliSource(client=client).search(q)) == want
+    # Direct-only routes, explore (one fare a search) and routes that already have a direct fare: one search.
+    for q2 in (query(trip_type="one_way", return_date=None, max_stops="non_stop"), query(trip_type="one_way", return_date=None, max_results=1)):
+        client = TwoSearchClient()
+        FliSource(client=client).search(q2)
+        assert len(client.calls) == 1
+    client = FakeClient(results=[result(300.0, stops=0)])
+    FliSource(client=client).search(q)
+    assert len(client.calls) == 1

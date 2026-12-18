@@ -13,7 +13,7 @@ from typing import Any
 import httpx
 
 from butler_collector.models import SearchQuery
-from butler_collector.sources.base import SourceError, base_observation
+from butler_collector.sources.base import SourceError, base_observation, keep_choices
 from butler_collector.sources.fli_source import verify_url
 
 log = logging.getLogger(__name__)
@@ -65,11 +65,7 @@ def to_observations(q: SearchQuery, data: dict[str, Any], url: str) -> list[dict
             }
         )
         rows.append(row)
-    rows.sort(key=lambda r: r["price"])
-    rows = rows[: q.max_results]
-    for rank, row in enumerate(rows, start=1):
-        row["rank_in_search"] = rank
-    return rows
+    return keep_choices(rows, q.max_results)
 
 
 class SerpApiSource:

@@ -139,6 +139,31 @@ export interface BestCurrent extends BookingInfo {
   reasons: string[] | null;
 }
 
+/** The cheapest fare of each stop count in a route's latest check (watch_best_by_stops). */
+export interface BestByStops extends BookingInfo {
+  watch_id: string;
+  /** Stops on the busier direction: 0 direct, 1 up to one stop each way, 2 two or more. */
+  leg_stops: number;
+  observation_id: number;
+  origin: string;
+  destination: string;
+  depart_date: string;
+  return_date: string | null;
+  price: number;
+  currency: string;
+  adjusted_price_myr: number | null;
+  verdict: Verdict | null;
+  confidence: "high" | "medium" | "low" | null;
+  airlines: string[] | null;
+  stops: number | null;
+  duration_minutes: number | null;
+  /** The shortest trip time among this stop count's fares. */
+  fastest_minutes: number | null;
+  depart_time: string | null;
+  observed_at: string;
+  verify_url: string | null;
+}
+
 export interface DailyPrice {
   watch_id: string;
   day_myt: string;

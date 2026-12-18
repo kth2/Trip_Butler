@@ -15,7 +15,7 @@ import { ErrorBox, Spinner } from "./components/ui";
 import { WatchDetail } from "./components/WatchDetail";
 import { WatchForm } from "./components/WatchForm";
 import { connection, must, supabase } from "./lib/supabase";
-import type { Alert, BestCurrent, CollectorRun, DailyPrice, HotelBest, HotelProfile, HotelWatch, Preferences, TripFlight, TripPlan, Watch } from "./lib/types";
+import type { Alert, BestByStops, BestCurrent, CollectorRun, DailyPrice, HotelBest, HotelProfile, HotelWatch, Preferences, TripFlight, TripPlan, Watch } from "./lib/types";
 
 function useHash(): [string, (h: string) => void] {
   const [hash, setHash] = useState(() => window.location.hash.replace(/^#/, "") || "/");
@@ -31,6 +31,7 @@ interface Data {
   prefs: Preferences | null;
   watches: Watch[];
   best: BestCurrent[];
+  byStops: BestByStops[];
   daily: DailyPrice[];
   alerts: Alert[];
   lastRun: CollectorRun | null;
@@ -42,13 +43,13 @@ interface Data {
 }
 
 const EMPTY: Data = {
-  prefs: null, watches: [], best: [], daily: [], alerts: [], lastRun: null, hotels: [], hotelBest: [], profiles: [], plans: [], flights: [],
+  prefs: null, watches: [], best: [], byStops: [], daily: [], alerts: [], lastRun: null, hotels: [], hotelBest: [], profiles: [], plans: [], flights: [],
 };
 
 async function loadAll(): Promise<Data> {
   const db = supabase();
   const since = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
-  const [prefs, watches, best, daily, alerts, runs, hotels, hotelBest, profiles, plans, flights] = await Promise.all([
+  const [prefs, watches, best, daily, alerts, runs, hotels, hotelBest, profiles, plans, flights, byStops] = await Promise.all([
     db.from("preferences").select("*").eq("id", 1).maybeSingle(),
     db.from("watches").select("*").order("created_at"),
     db.from("watch_best_current").select("*"),
@@ -60,12 +61,14 @@ async function loadAll(): Promise<Data> {
     db.from("hotel_profiles").select("*"),
     db.from("trip_plans").select("*").order("start_date"),
     db.from("trip_flight_times").select("*"),
+    db.from("watch_best_by_stops").select("*"),
   ]);
   const prefRow = must(prefs) as Preferences | null;
   return {
     prefs: prefRow,
     watches: must(watches) as Watch[],
     best: must(best) as BestCurrent[],
+    byStops: (byStops.error ? [] : byStops.data) as BestByStops[],
     daily: must(daily) as DailyPrice[],
     alerts: await clearStaleAlerts(must(alerts) as Alert[], prefRow?.alert_auto_dismiss_days ?? 3),
     lastRun: ((must(runs) as CollectorRun[]) ?? [])[0] ?? null,
@@ -276,6 +279,7 @@ export default function App() {
         key={watch.id}
         watch={watch}
         best={data.best.find((b) => b.watch_id === watch.id)}
+        byStops={data.byStops.filter((b) => b.watch_id === watch.id)}
         prefs={data.prefs}
         note={watchNote?.id === watch.id ? watchNote.note : null}
         onEdit={() => go(`/watch/${watch.id}/edit`)}
@@ -300,6 +304,7 @@ export default function App() {
       <Radar
         watches={data.watches}
         best={data.best}
+        byStops={data.byStops}
         daily={data.daily}
         prefs={data.prefs}
         lastRun={data.lastRun}

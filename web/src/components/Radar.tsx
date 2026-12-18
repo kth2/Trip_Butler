@@ -1,8 +1,9 @@
-import { ago, money, stopsLabel, tripDates, until, airlinesLabel } from "../lib/format";
-import type { BestCurrent, CollectorRun, DailyPrice, HotelBest, HotelWatch, Preferences, Watch } from "../lib/types";
+import { ago, airlinesLabel, duration, money, stopsLabel, tripDates, until } from "../lib/format";
+import { stopChoices, tradeOff } from "../lib/stops";
+import type { BestByStops, BestCurrent, CollectorRun, DailyPrice, HotelBest, HotelWatch, Preferences, Watch } from "../lib/types";
 import { hotelLabel, hotelPrice, stayDates } from "./HotelDetail";
 import { PriceChart } from "./PriceChart";
-import { Empty, VerdictBadge } from "./ui";
+import { ChoiceTags, Empty, VerdictBadge } from "./ui";
 
 export function routeLabel(w: Watch, prefs: Preferences | null): string {
   const origins = w.origins?.length ? w.origins : prefs?.default_origins ?? [];
@@ -12,6 +13,7 @@ export function routeLabel(w: Watch, prefs: Preferences | null): string {
 export function Radar({
   watches,
   best,
+  byStops = [],
   daily,
   prefs,
   lastRun,
@@ -28,6 +30,7 @@ export function Radar({
   onAddHotel?: () => void;
   watches: Watch[];
   best: BestCurrent[];
+  byStops?: BestByStops[];
   daily: DailyPrice[];
   prefs: Preferences | null;
   lastRun: CollectorRun | null;
@@ -55,6 +58,8 @@ export function Radar({
         watches.map((w) => {
           const b = best.find((x) => x.watch_id === w.id);
           const d = daily.filter((x) => x.watch_id === w.id).slice(-30);
+          const choices = stopChoices(byStops.filter((x) => x.watch_id === w.id));
+          const note = tradeOff(choices);
           return (
             <button key={w.id} className="card block w-full text-left" onClick={() => onOpen(w.id)}>
               <div className="flex items-start justify-between gap-3">
@@ -71,7 +76,21 @@ export function Radar({
                   {b && <VerdictBadge verdict={b.verdict} confidence={b.confidence} />}
                 </div>
               </div>
-              {b && (
+              {choices.length > 0 ? (
+                <div className="mt-2 space-y-1">
+                  {choices.map((c) => (
+                    <div key={c.row.leg_stops} className="flex items-center gap-2 text-sm">
+                      <span className="w-16 shrink-0 font-medium">{c.label}</span>
+                      <span className="shrink-0 font-semibold">{money(c.row.price, c.row.currency)}</span>
+                      <span className="hint min-w-0 flex-1 truncate">
+                        {duration(c.row.duration_minutes)} · {airlinesLabel(c.row)}
+                      </span>
+                      <ChoiceTags cheapest={c.cheapest} fastest={c.fastest} />
+                    </div>
+                  ))}
+                  {note && <div className="hint">{note}</div>}
+                </div>
+              ) : b && (
                 <div className="hint mt-2">
                   Cheapest last check: {tripDates(b.depart_date, b.return_date)} · {airlinesLabel(b)}{" "}
                   {stopsLabel(b.stops) && `· ${stopsLabel(b.stops)}`}

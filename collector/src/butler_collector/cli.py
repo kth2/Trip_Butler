@@ -156,15 +156,14 @@ def _print(obj: Any) -> None:
     print(json.dumps(obj, indent=2, default=str, ensure_ascii=False))
 
 
-def _source(store: Any = None):
+def _source():
     import os
 
     from butler_collector.sources import FliSource
     from butler_collector.sources.serpapi_source import FallbackSource, SerpApiSource
 
     key = os.environ.get("SERPAPI_KEY")
-    limit = int(os.environ.get("SERPAPI_MONTHLY_LIMIT") or 240)
-    return FallbackSource(FliSource(), SerpApiSource(key) if key else None, store=store, monthly_limit=limit)
+    return FallbackSource(FliSource(), SerpApiSource(key) if key else None)
 
 
 def explore(store: Any, source: Any) -> None:
@@ -220,7 +219,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     import time
 
     store = _store()
-    source = _source(None if a.dry_run else store)
+    source = _source()
     if not a.dry_run:
         ensure_keys(store)  # so the app can offer notifications from day one
         repo = os.environ.get("GITHUB_REPOSITORY")

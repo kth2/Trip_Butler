@@ -130,7 +130,7 @@ def test_route_saved_during_a_run_is_searched_before_it_ends(store, monkeypatch)
 
     source.search = search
     monkeypatch.setattr(cli, "_store", lambda: store)
-    monkeypatch.setattr(cli, "_source", lambda store=None: source)
+    monkeypatch.setattr(cli, "_source", lambda: source)
     monkeypatch.setattr(cli, "explore", lambda *a: None)
     monkeypatch.setattr(cli, "hotels", lambda *a: None)
     store.update_preferences({"request_delay_seconds": 0})

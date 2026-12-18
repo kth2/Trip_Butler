@@ -221,6 +221,27 @@ def test_edited_route_hides_old_destination_fares(psql):
     assert psql(f"select destination || price from watch_best_current where watch_id = '{wid}'") == "TPE700.00"
 
 
+def test_chart_only_uses_the_current_group(psql):
+    wid = psql("insert into watches (destination, origins) values ('TFU', '{PEN}') returning id").splitlines()[0]
+    ins = ("insert into flight_observations (watch_id, source, origin, destination, trip_type, depart_date, adults, cabin, "
+           "price, currency, observed_at) values ('{w}', 'fli', 'PEN', 'TFU', 'round_trip', '2027-03-02', {a}, 'economy', "
+           "{p}, 'MYR', '{t}')")
+    psql(ins.format(w=wid, a=1, p=1600, t="2026-12-15T05:00:00Z"))
+    psql(ins.format(w=wid, a=2, p=3800, t="2026-12-18T05:00:00Z"))
+    daily = f"select string_agg(min_price::int::text, ',' order by day_myt) from watch_price_daily where watch_id = '{wid}'"
+    old = psql("select adults from preferences where id = 1")
+    psql("update preferences set adults = 1 where id = 1")
+    # Route leaves travellers blank: the Settings default (1 adult) decides.
+    try:
+        assert psql(daily) == "1600"
+        psql("update preferences set adults = 2 where id = 1")
+        assert psql(daily) == "3800"
+        psql(f"update watches set adults = 1 where id = '{wid}'")
+        assert psql(daily) == "1600"
+    finally:
+        psql(f"update preferences set adults = {old} where id = 1")
+
+
 def test_explore_tables_and_check_now(psql):
     assert psql(as_user(OWNER, "insert into explore_requests (depart_from, depart_to, budget_myr) values ('2027-03-01','2027-03-31',1500) returning status")).splitlines()[-1] == "pending"
     assert psql(as_user(STRANGER, "select count(*) from explore_requests")).splitlines()[-1] == "0"

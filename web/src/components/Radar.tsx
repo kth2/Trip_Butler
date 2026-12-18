@@ -5,6 +5,19 @@ import { hotelLabel, hotelPrice, stayDates } from "./HotelDetail";
 import { PriceChart } from "./PriceChart";
 import { ChoiceTags, Empty, VerdictBadge } from "./ui";
 
+/** Who a route's prices are for: its own traveller counts, or the Settings defaults. */
+export function group(w: Watch, prefs: Preferences | null) {
+  const n = (v: number | null | undefined, d: number | undefined) => v ?? d ?? 0;
+  const adults = n(w.adults, prefs?.adults ?? 1);
+  const children = n(w.children, prefs?.children);
+  const seat = n(w.infants_in_seat, prefs?.infants_in_seat);
+  const lap = n(w.infants_on_lap, prefs?.infants_on_lap);
+  const people = adults + children + seat + lap;
+  // Lap infants pay a small fee, so a per-seat share would mislead.
+  const seats = lap ? null : adults + children + seat;
+  return { people, seats, label: people === 1 ? "1 traveller" : `${people} travellers` };
+}
+
 export function routeLabel(w: Watch, prefs: Preferences | null): string {
   const origins = w.origins?.length ? w.origins : prefs?.default_origins ?? [];
   return `${origins.join("/") || "?"} → ${w.destination ?? "?"}`;
@@ -75,6 +88,7 @@ export function Radar({
                 </div>
                 <div className="shrink-0 text-right">
                   <div className="text-xl font-bold">{b ? money(b.price, b.currency) : "–"}</div>
+                  {b && group(w, prefs).people > 1 && <div className="hint">total, {group(w, prefs).label}</div>}
                   {b && <VerdictBadge verdict={b.verdict} confidence={b.confidence} />}
                 </div>
               </div>

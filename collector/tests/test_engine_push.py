@@ -29,7 +29,7 @@ def test_adjusted_price_adds_bags_and_stops_by_fixed_rules():
     o = obs(500, bags_wanted="checked", checked_bags_wanted=1, adults=2, stops=1)
     adj, notes = adjusted_price(o, PREFS)
     assert adj == 500 + 80 * 1 * 2 * 2 + 40
-    assert len(notes) == 2
+    assert len(notes) == 3 and notes[-1] == "So this fare is compared as RM860; you pay RM500"
     assert adjusted_price(obs(500, price_includes_bags=True, bags_wanted="checked", checked_bags_wanted=1), PREFS)[0] == 500
 
 

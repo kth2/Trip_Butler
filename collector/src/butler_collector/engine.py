@@ -75,7 +75,9 @@ def adjusted_price(o: dict[str, Any], prefs: dict[str, Any]) -> tuple[float, lis
     penalty = float(prefs["stop_penalty_myr"]) * stops
     if penalty:
         price += penalty
-        notes.append(f"Added {fmt_myr(penalty)} for {stops} stop(s)")
+        notes.append(f"Added {fmt_myr(penalty)} for {stops} stop(s) (Settings: cost of each stop)")
+    if notes:
+        notes.append(f"So this fare is compared as {fmt_myr(price)}; you pay {fmt_myr(float(o['price']))}")
     return round(price, 2), notes
 
 

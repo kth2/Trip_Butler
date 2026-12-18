@@ -6,7 +6,7 @@ import type { BestByStops, BestCurrent, DailyPrice, HotelBest, HotelWatch, Obser
 import { hotelLabel, hotelPrice, stayDates } from "./HotelDetail";
 import { PriceChart } from "./PriceChart";
 import { airlineRuleText } from "./AirlinePicker";
-import { routeLabel } from "./Radar";
+import { group, routeLabel } from "./Radar";
 import { allowedKinds, fareStopsText, groupFares, stopChoices, tradeOff } from "../lib/stops";
 import { ChoiceTags, ErrorBox, Section, Spinner, VerdictBadge } from "./ui";
 
@@ -171,6 +171,16 @@ export function WatchDetail({
         {best && (
           <div className="mt-4">
             <div className="text-3xl font-bold">{money(best.price, best.currency)}</div>
+            {(() => {
+              const g = group(watch, prefs);
+              if (g.people < 2) return null;
+              return (
+                <div className="hint">
+                  Total for {g.label}
+                  {g.seats ? ` · ${money(Number(best.price) / g.seats, best.currency)} each` : ""}
+                </div>
+              );
+            })()}
             <div className="hint">
               {tripDates(best.depart_date, best.return_date)}
               {best.return_date && ` · ${nightsBetween(best.depart_date, best.return_date)} nights`} ·{" "}

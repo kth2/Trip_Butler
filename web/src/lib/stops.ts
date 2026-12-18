@@ -55,6 +55,19 @@ export function fareLegStops(f: { stops: number | null; out_stops?: string | num
   return n === null || n === undefined ? null : Math.min(2, n);
 }
 
+type FareLike = {
+  price: number;
+  stops: number | null;
+  out_stops?: string | number | null;
+  back_stops?: string | number | null;
+  depart_date?: string;
+  return_date?: string | null;
+  flight_numbers?: string[] | null;
+  airlines?: string[] | null;
+  duration_minutes?: number | null;
+  depart_time?: string | null;
+};
+
 export interface FareGroup<T> {
   legStops: number;
   label: string;
@@ -63,14 +76,44 @@ export interface FareGroup<T> {
   more: number;
 }
 
+/** The kinds a route's stops setting allows, fewest stops first. */
+export function allowedKinds(maxStops: string | null | undefined): number[] {
+  if (maxStops === "non_stop") return [0];
+  if (maxStops === "one_stop") return [0, 1];
+  return [0, 1, 2];
+}
+
+/** "Direct", "1 stop each way", "1 stop out, direct back", or the total when
+ * the direction split isn't known. */
+export function fareStopsText(f: FareLike): string {
+  const out = f.out_stops === null || f.out_stops === undefined || f.out_stops === "" ? null : Number(f.out_stops);
+  const back = f.back_stops === null || f.back_stops === undefined || f.back_stops === "" ? null : Number(f.back_stops);
+  const one = (n: number) => (n === 0 ? "direct" : `${n} stop${n > 1 ? "s" : ""}`);
+  if (out !== null && back !== null) {
+    if (out === back) return out === 0 ? "Direct both ways" : `${one(out)} each way`;
+    return `${one(out)} out, ${one(back)} back`;
+  }
+  const n = out ?? f.stops;
+  if (n === null || n === undefined) return "";
+  return n === 0 ? "Direct" : one(n);
+}
+
+/** The same itinerary quoted more than once in a check shows once. */
+function fareKey(f: FareLike): string {
+  const flights = f.flight_numbers?.length ? f.flight_numbers.join(",") : `${(f.airlines ?? []).join(",")}|${f.duration_minutes}|${f.depart_time}`;
+  return `${f.depart_date}|${f.return_date}|${flights}|${Number(f.price)}`;
+}
+
 /** The last check's fares in groups, fewest stops first, the cheapest few of
- * each kind, so a cheap 1-stop list can't push the direct flights out. */
-export function groupFares<T extends { price: number; stops: number | null; out_stops?: string | number | null; back_stops?: string | number | null }>(
-  fares: T[],
-  perGroup = 3,
-): FareGroup<T>[] {
-  const groups = new Map<number, T[]>();
+ * each kind, so a cheap 1-stop list can't push the direct flights out. Every
+ * kind in `kinds` gets a group, empty when the check found none of it. */
+export function groupFares<T extends FareLike>(fares: T[], perGroup = 3, kinds: number[] = []): FareGroup<T>[] {
+  const groups = new Map<number, T[]>(kinds.map((k) => [k, []]));
+  const seen = new Set<string>();
   for (const f of fares) {
+    const key = fareKey(f);
+    if (seen.has(key)) continue;
+    seen.add(key);
     const k = fareLegStops(f) ?? 1;
     groups.set(k, [...(groups.get(k) ?? []), f]);
   }

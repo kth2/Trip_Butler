@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupFares, stopChoices, tradeOff } from "./stops";
+import { fareStopsText, groupFares, stopChoices, tradeOff } from "./stops";
 import type { BestByStops } from "./types";
 
 const row = (leg_stops: number, price: number, duration_minutes: number | null): BestByStops =>
@@ -35,5 +35,20 @@ describe("fares by kind", () => {
       ["1 stop", [300, 310, 320], 1],
       ["2+ stops", [1200], 0],
     ]);
+  });
+});
+
+describe("fare list", () => {
+  const f = (price: number, flights: string[], out: number, back: number) =>
+    ({ price, stops: out + back, out_stops: String(out), back_stops: String(back), depart_date: "2027-04-01", return_date: "2027-04-07", flight_numbers: flights });
+  it("shows a repeated itinerary once and an empty Direct group", () => {
+    const g = groupFares([f(2450, ["CZ1", "CZ2"], 1, 1), f(2450, ["CZ1", "CZ2"], 1, 1), f(2450, ["CZ1", "CZ3"], 1, 1)], 3, [0, 1]);
+    expect(g.map((x) => [x.label, x.fares.length])).toEqual([["Direct", 0], ["1 stop", 2]]);
+  });
+  it("says stops per direction", () => {
+    expect(fareStopsText(f(1, [], 1, 1))).toBe("1 stop each way");
+    expect(fareStopsText(f(1, [], 1, 0))).toBe("1 stop out, direct back");
+    expect(fareStopsText(f(1, [], 0, 0))).toBe("Direct both ways");
+    expect(fareStopsText({ price: 1, stops: 2 })).toBe("2 stops");
   });
 });

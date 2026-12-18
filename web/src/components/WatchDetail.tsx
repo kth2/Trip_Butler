@@ -7,7 +7,7 @@ import { hotelLabel, hotelPrice, stayDates } from "./HotelDetail";
 import { PriceChart } from "./PriceChart";
 import { airlineRuleText } from "./AirlinePicker";
 import { routeLabel } from "./Radar";
-import { groupFares, stopChoices, tradeOff } from "../lib/stops";
+import { allowedKinds, fareStopsText, groupFares, stopChoices, tradeOff } from "../lib/stops";
 import { ChoiceTags, ErrorBox, Section, Spinner, VerdictBadge } from "./ui";
 
 export function WatchDetail({
@@ -65,7 +65,7 @@ export function WatchDetail({
         const recent = must(
           await supabase()
             .from("flight_observations")
-            .select("id,run_id,source,origin,destination,depart_date,return_date,price,currency,airlines,stops,duration_minutes,depart_time,observed_at,verify_url,rank_in_search,airline_names,flight_numbers,booking_url,seller_name,seller_is_airline,seller_price,seller_url,sellers,out_stops:raw->outbound->>stops,back_stops:raw->return->>stops")
+            .select("id,run_id,source,origin,destination,depart_date,return_date,price,currency,airlines,stops,duration_minutes,depart_time,return_depart_time,observed_at,verify_url,rank_in_search,airline_names,flight_numbers,booking_url,seller_name,seller_is_airline,seller_price,seller_url,sellers,out_stops:raw->outbound->>stops,back_stops:raw->return->>stops")
             .eq("watch_id", watch.id)
             .eq("destination", watch.destination ?? "")
             .eq("trip_type", watch.trip_type)
@@ -276,20 +276,30 @@ export function WatchDetail({
       {fares.length > 0 && (
         <Section title="Fares from the last check" note="The cheapest few of each kind: direct, 1 stop, 2+ stops. Prices are for your whole group, as quoted. Tap a price to see every seller.">
           <div className="space-y-4">
-            {groupFares(fares).map((g) => (
+            {groupFares(fares, 3, allowedKinds(watch.max_stops ?? prefs?.max_stops)).map((g) => (
               <div key={g.legStops}>
                 <h3 className="text-sm font-semibold">
                   {g.label}
                   {g.more > 0 && <span className="hint font-normal"> · cheapest {g.fares.length} of {g.fares.length + g.more}</span>}
                 </h3>
+                {g.fares.length === 0 && <p className="hint py-1">None found in the last check.</p>}
                 <ul className="divide-y divide-slate-100 dark:divide-slate-800">
                   {g.fares.map((f) => (
                   <li key={f.id} className="flex items-center justify-between gap-3 py-2">
                     <div className="min-w-0 text-sm">
                       <div className="font-medium">{tripDates(f.depart_date, f.return_date)}</div>
                       <div className="hint truncate">
-                        {f.origin} · {airlinesLabel(f)} · {stopsLabel(f.stops)} · {duration(f.duration_minutes)}
+                        {f.origin} · {airlinesLabel(f)} · {fareStopsText(f)} · {duration(f.duration_minutes)}
                       </div>
+                      {(f.depart_time || f.flight_numbers?.length) && (
+                        <div className="hint truncate">
+                          {[
+                            f.depart_time ? `Out ${f.depart_time.slice(11, 16)}` : null,
+                            f.return_depart_time ? `back ${f.return_depart_time.slice(11, 16)}` : null,
+                            f.flight_numbers?.length ? f.flight_numbers.join(", ") : null,
+                          ].filter(Boolean).join(" · ")}
+                        </div>
+                      )}
                       {f.seller_name && (
                         <div className="hint truncate">
                           Cheapest at {f.seller_name}

@@ -186,6 +186,7 @@ export interface Observation extends BookingInfo {
   stops: number | null;
   duration_minutes: number | null;
   depart_time: string | null;
+  return_depart_time?: string | null;
   observed_at: string;
   verify_url: string | null;
   rank_in_search: number | null;

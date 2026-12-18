@@ -46,3 +46,38 @@ export function tradeOff(choices: StopChoice[]): string | null {
   if (saved <= 0) return `${cost} and isn't quicker.`;
   return `${cost} and saves ${duration(saved)}.`;
 }
+
+/** Stops on the busier direction of one fare, from its per-direction counts
+ * when known, else its total. Two or more count as 2. */
+export function fareLegStops(f: { stops: number | null; out_stops?: string | number | null; back_stops?: string | number | null }): number | null {
+  const parts = [f.out_stops, f.back_stops].filter((x) => x !== null && x !== undefined && x !== "").map(Number);
+  const n = parts.length ? Math.max(...parts) : f.stops;
+  return n === null || n === undefined ? null : Math.min(2, n);
+}
+
+export interface FareGroup<T> {
+  legStops: number;
+  label: string;
+  fares: T[];
+  /** How many more fares of this kind the check found. */
+  more: number;
+}
+
+/** The last check's fares in groups, fewest stops first, the cheapest few of
+ * each kind, so a cheap 1-stop list can't push the direct flights out. */
+export function groupFares<T extends { price: number; stops: number | null; out_stops?: string | number | null; back_stops?: string | number | null }>(
+  fares: T[],
+  perGroup = 3,
+): FareGroup<T>[] {
+  const groups = new Map<number, T[]>();
+  for (const f of fares) {
+    const k = fareLegStops(f) ?? 1;
+    groups.set(k, [...(groups.get(k) ?? []), f]);
+  }
+  return [...groups.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([legStops, list]) => {
+      const sorted = [...list].sort((a, b) => Number(a.price) - Number(b.price));
+      return { legStops, label: stopGroupLabel(legStops), fares: sorted.slice(0, perGroup), more: Math.max(0, sorted.length - perGroup) };
+    });
+}

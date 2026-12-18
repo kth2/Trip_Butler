@@ -189,6 +189,9 @@ export interface Observation extends BookingInfo {
   observed_at: string;
   verify_url: string | null;
   rank_in_search: number | null;
+  /** Stops going out and coming back, from the raw search result. */
+  out_stops?: string | null;
+  back_stops?: string | null;
 }
 
 export interface Alert {

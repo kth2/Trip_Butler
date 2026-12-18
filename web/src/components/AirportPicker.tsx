@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { must, supabase } from "../lib/supabase";
+import { boundingBox, nearest } from "../lib/geo";
 import type { Airport } from "../lib/types";
 
 /** Search any airport by code, city or name. */
@@ -100,7 +101,43 @@ export function AirportSearch({ value, onChange }: { value: string; onChange: (c
   );
 }
 
-/** Pick departure airports from your departure countries. */
+type Nearby = Airport & { km: number };
+
+function locate(): Promise<GeolocationPosition> {
+  return new Promise((resolve, reject) => {
+    if (!("geolocation" in navigator)) return reject(new Error("This browser can't share your location."));
+    navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 });
+  });
+}
+
+async function airportsNear(lat: number, lon: number): Promise<Nearby[]> {
+  const km = 250;
+  const b = boundingBox(lat, lon, km);
+  const res = await supabase()
+    .from("airports")
+    .select("iata_code,name,municipality,country_code,latitude,longitude,airport_type")
+    .eq("scheduled_service", true)
+    .gte("latitude", b.minLat)
+    .lte("latitude", b.maxLat)
+    .gte("longitude", b.minLon)
+    .lte("longitude", b.maxLon)
+    .limit(200);
+  if (res.error) throw new Error(res.error.message);
+  return nearest((res.data as Airport[]) ?? [], lat, lon, km, 5) as Nearby[];
+}
+
+function locationError(e: unknown): string {
+  const code = (e as GeolocationPositionError)?.code;
+  if (code === 1) return "Location is blocked for this app. Allow it in your browser's site settings, or type the airport below.";
+  if (code === 2 || code === 3) return "Couldn't get your location just now. Try again, or type the airport below.";
+  return (e as Error)?.message || "Couldn't find your location.";
+}
+
+/**
+ * Pick departure airports: quick chips for your departure countries, the
+ * airports nearest your phone, or any airport you type (for trips that start
+ * somewhere you aren't yet).
+ */
 export function OriginChips({
   airports,
   value,
@@ -110,32 +147,97 @@ export function OriginChips({
   value: string[];
   onChange: (codes: string[]) => void;
 }) {
+  const [nearby, setNearby] = useState<Nearby[]>([]);
+  const [locating, setLocating] = useState(false);
+  const [geoMsg, setGeoMsg] = useState<string | null>(null);
+  const [typing, setTyping] = useState(false);
   const toggle = (code: string) =>
     onChange(value.includes(code) ? value.filter((c) => c !== code) : [...value, code]);
-  if (airports.length === 0) {
-    return <p className="hint">No airports loaded yet. Run "Set up or update" in GitHub Actions once.</p>;
-  }
+  const add = (code: string) => code && !value.includes(code) && onChange([...value, code]);
+
+  const near = async () => {
+    setLocating(true);
+    setGeoMsg(null);
+    try {
+      const pos = await locate();
+      const list = await airportsNear(pos.coords.latitude, pos.coords.longitude);
+      setNearby(list);
+      if (list.length === 0) setGeoMsg("No airports with scheduled flights within 250 km. Type one below.");
+      else if (value.length === 0) onChange([list[0].iata_code]);
+    } catch (e) {
+      setGeoMsg(locationError(e));
+    } finally {
+      setLocating(false);
+    }
+  };
+
+  // Airports chosen by location or typing that aren't among the quick chips.
+  const shown = new Set([...airports, ...nearby].map((a) => a.iata_code));
+  const others = value.filter((c) => !shown.has(c));
+
+  const chip = (code: string, sub: string | null | undefined, title?: string) => {
+    const on = value.includes(code);
+    return (
+      <button
+        key={code}
+        type="button"
+        onClick={() => toggle(code)}
+        title={title}
+        className={`chip ${
+          on
+            ? "bg-brand-700 text-white ring-brand-700"
+            : "bg-white text-slate-700 ring-slate-300 dark:bg-slate-950 dark:text-slate-300 dark:ring-slate-700"
+        }`}
+      >
+        {code}
+        {sub && <span className={`ml-1 text-xs ${on ? "text-brand-100" : "text-slate-400"}`}>{sub}</span>}
+        {on && !airports.some((a) => a.iata_code === code) && <span className="ml-1 text-xs">✕</span>}
+      </button>
+    );
+  };
+
   return (
-    <div className="flex flex-wrap gap-2">
-      {airports.map((a) => {
-        const on = value.includes(a.iata_code);
-        return (
-          <button
-            key={a.iata_code}
-            type="button"
-            onClick={() => toggle(a.iata_code)}
-            title={a.name}
-            className={`chip ${
-              on
-                ? "bg-brand-700 text-white ring-brand-700"
-                : "bg-white text-slate-700 ring-slate-300 dark:bg-slate-950 dark:text-slate-300 dark:ring-slate-700"
-            }`}
-          >
-            {a.iata_code}
-            <span className={`ml-1 text-xs ${on ? "text-brand-100" : "text-slate-400"}`}>{a.municipality}</span>
-          </button>
-        );
-      })}
+    <div className="space-y-2">
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="chip bg-white text-brand-700 ring-brand-700 dark:bg-slate-950 dark:text-brand-500" onClick={near} disabled={locating}>
+          {locating ? "Finding you…" : "📍 Near me"}
+        </button>
+        <button
+          type="button"
+          className="chip bg-white text-brand-700 ring-brand-700 dark:bg-slate-950 dark:text-brand-500"
+          onClick={() => setTyping(!typing)}
+        >
+          ⌨️ Type an airport
+        </button>
+      </div>
+      {geoMsg && <p className="hint">{geoMsg}</p>}
+      {typing && (
+        <AirportSearch
+          value=""
+          onChange={(code) => {
+            add(code);
+            setTyping(false);
+          }}
+        />
+      )}
+      {nearby.length > 0 && (
+        <div>
+          <p className="hint mb-1">Nearest to you</p>
+          <div className="flex flex-wrap gap-2">
+            {nearby.map((a) => chip(a.iata_code, `${a.municipality || a.name} · ${Math.round(a.km)} km`, a.name))}
+          </div>
+        </div>
+      )}
+      {others.length > 0 && <div className="flex flex-wrap gap-2">{others.map((c) => chip(c, null, "Tap to remove"))}</div>}
+      {airports.length > 0 ? (
+        <div className="flex flex-wrap gap-2">
+          {airports
+            .filter((a) => !nearby.some((n) => n.iata_code === a.iata_code))
+            .map((a) => chip(a.iata_code, a.municipality, a.name))}
+        </div>
+      ) : (
+        <p className="hint">No quick picks loaded yet. Use Near me or type an airport.</p>
+      )}
     </div>
   );
 }

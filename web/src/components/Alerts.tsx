@@ -1,9 +1,11 @@
+import { useState } from "react";
 import { ago, money } from "../lib/format";
 import { supabase } from "../lib/supabase";
 import type { Alert } from "../lib/types";
 import { Empty } from "./ui";
 
-export function Alerts({ alerts, onChanged }: { alerts: Alert[]; onChanged: () => void }) {
+export function Alerts({ alerts, onChanged, autoDays }: { alerts: Alert[]; onChanged: () => void; autoDays?: number }) {
+  const [showOld, setShowOld] = useState(false);
   const dismiss = async (id: string) => {
     await supabase().from("alerts").update({ dismissed_at: new Date().toISOString() }).eq("id", id);
     onChanged();
@@ -17,9 +19,11 @@ export function Alerts({ alerts, onChanged }: { alerts: Alert[]; onChanged: () =
       </Empty>
     );
   }
+  const days = autoDays ?? 3;
   return (
     <div className="space-y-3">
-      {[...open, ...old].map((a) => (
+      {open.length === 0 && <p className="hint">No new alerts.</p>}
+      {[...open, ...(showOld ? old : [])].map((a) => (
         <article key={a.id} className={`card ${a.dismissed_at ? "opacity-60" : ""}`}>
           <div className="flex items-start justify-between gap-3">
             <h2 className="font-semibold">{a.title}</h2>
@@ -40,6 +44,12 @@ export function Alerts({ alerts, onChanged }: { alerts: Alert[]; onChanged: () =
           </div>
         </article>
       ))}
+      {old.length > 0 && (
+        <button type="button" className="hint w-full py-2 underline" onClick={() => setShowOld(!showOld)}>
+          {showOld ? "Hide earlier alerts" : `Show ${old.length} earlier alert${old.length === 1 ? "" : "s"}`}
+        </button>
+      )}
+      {days > 0 && <p className="hint text-center">Alerts clear themselves after {days} day{days === 1 ? "" : "s"}. Change this in Settings.</p>}
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import type { Session } from "@supabase/supabase-js";
+import { staleAlertIds } from "./lib/alerts";
 import { repairPush } from "./lib/push";
 import { useCallback, useEffect, useState } from "react";
 import { Alerts } from "./components/Alerts";
@@ -60,12 +61,13 @@ async function loadAll(): Promise<Data> {
     db.from("trip_plans").select("*").order("start_date"),
     db.from("trip_flight_times").select("*"),
   ]);
+  const prefRow = must(prefs) as Preferences | null;
   return {
-    prefs: must(prefs) as Preferences | null,
+    prefs: prefRow,
     watches: must(watches) as Watch[],
     best: must(best) as BestCurrent[],
     daily: must(daily) as DailyPrice[],
-    alerts: must(alerts) as Alert[],
+    alerts: await clearStaleAlerts(must(alerts) as Alert[], prefRow?.alert_auto_dismiss_days ?? 3),
     lastRun: ((must(runs) as CollectorRun[]) ?? [])[0] ?? null,
     hotels: must(hotels) as HotelWatch[],
     hotelBest: must(hotelBest) as HotelBest[],
@@ -74,6 +76,16 @@ async function loadAll(): Promise<Data> {
     plans: (plans.error ? [] : plans.data) as TripPlan[],
     flights: (flights.error ? [] : flights.data) as TripFlight[],
   };
+}
+
+/** Alerts left open past the setting are dismissed, so they don't pile up. */
+async function clearStaleAlerts(alerts: Alert[], days: number): Promise<Alert[]> {
+  const ids = staleAlertIds(alerts, days);
+  if (ids.length === 0) return alerts;
+  const at = new Date().toISOString();
+  const { error } = await supabase().from("alerts").update({ dismissed_at: at }).in("id", ids);
+  if (error) return alerts;
+  return alerts.map((a) => (ids.includes(a.id) ? { ...a, dismissed_at: at } : a));
 }
 
 export default function App() {
@@ -279,7 +291,7 @@ export default function App() {
     screen = <Explore prefs={data.prefs} onWatched={async (id) => { await reload(); go(`/watch/${id}`); }} />;
   } else if (tab === "alerts") {
     title = "Alerts";
-    screen = <Alerts alerts={data.alerts} onChanged={reload} />;
+    screen = <Alerts alerts={data.alerts} onChanged={reload} autoDays={data.prefs?.alert_auto_dismiss_days} />;
   } else if (tab === "settings") {
     title = "Settings";
     screen = data.prefs ? <Settings prefs={data.prefs} onSaved={reload} onSignOut={signOut} /> : <Spinner />;

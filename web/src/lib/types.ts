@@ -82,6 +82,8 @@ export interface Watch {
   check_interval_hours: number | null;
   next_check_at: string;
   search_cursor?: number;
+  /** Written by the collector while it searches this route; null when idle. */
+  search_progress?: SearchProgress | null;
   last_checked_at: string | null;
   last_status: string | null;
   last_error: string | null;
@@ -397,4 +399,16 @@ export interface TripPlan {
   places: Place[];
   days: PlanDay[];
   guide: Guide | null;
+}
+
+export interface SearchProgress {
+  stage: "queued" | "searching" | "saving";
+  /** Routes searched before this one (queued). */
+  ahead?: number;
+  done?: number;
+  total?: number;
+  /** When this route's searches began. */
+  started?: string;
+  /** When the collector last wrote this. */
+  at?: string;
 }

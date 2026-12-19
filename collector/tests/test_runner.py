@@ -138,3 +138,32 @@ def test_route_saved_during_a_run_is_searched_before_it_ends(store, monkeypatch)
     checked = {store.watches[first["id"]]["last_checked_at"] is not None, store.watches[added["w"]["id"]]["last_checked_at"] is not None}
     assert checked == {True}
     assert {o["destination"] for o in store.observations} == {"BKK", "NRT"}
+
+
+def test_search_progress_is_shown_then_cleared(store):
+    a = store.add_watch(destination="BKK")
+    b = store.add_watch(destination="NRT")
+    seen = []
+    orig = store.update_watch
+
+    def spy(wid, fields):
+        if "search_progress" in fields and len(fields) == 1:
+            p = fields["search_progress"]
+            seen.append((wid, p and {k: v for k, v in p.items() if k not in ("at", "started")}))
+        orig(wid, fields)
+
+    store.update_watch = spy
+    run(store, FakeSource())
+    assert seen[:2] == [(a["id"], {"stage": "queued", "ahead": 0}), (b["id"], {"stage": "queued", "ahead": 1})]
+    assert (a["id"], {"stage": "searching", "done": 0, "total": 6}) in seen
+    assert (a["id"], {"stage": "searching", "done": 3, "total": 6}) in seen
+    assert (a["id"], {"stage": "saving", "done": 6, "total": 6}) in seen
+    assert store.watches[a["id"]]["search_progress"] is None
+    assert store.watches[b["id"]]["search_progress"] is None
+
+
+def test_unfinished_route_progress_is_cleared(store):
+    w = store.add_watch(destination="BKK")
+    run(store, FakeSource(), deadline_seconds=-1)
+    assert store.watches[w["id"]]["search_progress"] is None
+    assert store.watches[w["id"]].get("last_checked_at") is None

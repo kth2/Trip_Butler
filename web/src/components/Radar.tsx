@@ -3,6 +3,8 @@ import { stopChoices, tradeOff } from "../lib/stops";
 import type { BestByStops, BestCurrent, CollectorRun, DailyPrice, HotelBest, HotelWatch, Preferences, Watch } from "../lib/types";
 import { hotelLabel, hotelPrice, stayDates } from "./HotelDetail";
 import { PriceChart } from "./PriceChart";
+import { SearchProgressBar } from "./SearchProgressBar";
+import { searchActive } from "../lib/collector";
 import { ChoiceTags, Empty, VerdictBadge } from "./ui";
 
 /** Who a route's prices are for: its own traveller counts, or the Settings defaults. */
@@ -119,16 +121,22 @@ export function Radar({
                   <PriceChart daily={d} height={44} compact />
                 </div>
               )}
-              <div className="hint mt-2 flex justify-between">
-                <span>
-                  {w.last_status === "config_error" ? (
+              {searchActive(w) ? (
+                <div className="mt-2">
+                  <SearchProgressBar watch={w} compact />
+                </div>
+              ) : (
+                <div className="hint mt-2 flex justify-between">
+                  <span>
+                    {w.last_status === "config_error" ? (
                     <span className="text-red-600 dark:text-red-400">Needs attention</span>
                   ) : (
                     `Checked ${ago(w.last_checked_at)}`
                   )}
                 </span>
-                <span>{w.booked_at ? "Booked" : w.active ? `Next ${until(w.next_check_at)}` : "Paused"}</span>
-              </div>
+                  <span>{w.booked_at ? "Booked" : w.active ? `Next ${until(w.next_check_at)}` : "Paused"}</span>
+                </div>
+              )}
             </button>
           );
         })

@@ -33,6 +33,17 @@ def _err(stats: RunStats, watch_id: str | None, message: str, query: str | None 
     stats.errors.append(entry)
 
 
+def _progress(store: Store, watch_id: str, fields: dict[str, Any] | None, dry_run: bool) -> None:
+    """Tell the app how far this route's search has got. Never fails the check."""
+    if dry_run:
+        return
+    value = None if fields is None else {**fields, "at": datetime.now(timezone.utc).isoformat()}
+    try:
+        store.update_watch(watch_id, {"search_progress": value})
+    except Exception as e:
+        log.info("Could not save search progress for %s: %s", watch_id, e)
+
+
 def run_once(
     store: Store,
     source: FlightSource,
@@ -64,6 +75,10 @@ def run_once(
 
     stats = RunStats()
     run_id = None if dry_run else store.start_run(source.name, trigger)
+    finished: set[str] = set()
+    # Every due route is queued first, so the app can say "waiting its turn".
+    for i, w in enumerate(watches):
+        _progress(store, str(w["id"]), {"stage": "queued", "ahead": i}, dry_run)
     first_request = True
 
     try:
@@ -92,10 +107,12 @@ def run_once(
                 continue
 
             queries, next_cursor = plan_searches(resolved)
+            begun = datetime.now(timezone.utc).isoformat()
+            _progress(store, wid, {"stage": "searching", "done": 0, "total": len(queries), "started": begun}, dry_run)
             rows: list[dict[str, Any]] = []
             failed = 0
             last_error = None
-            for q in queries:
+            for n, q in enumerate(queries, 1):
                 if not first_request and delay > 0:
                     sleep(delay + random.uniform(0, delay / 2))
                 first_request = False
@@ -107,6 +124,10 @@ def run_once(
                     last_error = str(e)
                     log.warning("%s failed: %s", q.label(), e)
                     _err(stats, wid, str(e), q.label())
+                    found = None
+                _progress(store, wid, {"stage": "saving" if n == len(queries) else "searching",
+                                       "done": n, "total": len(queries), "started": begun}, dry_run)
+                if found is None:
                     continue
                 found = keep_allowed(found, q.airlines_only, q.airlines_blocked)
                 observed_at = datetime.now(timezone.utc).isoformat()
@@ -164,14 +185,22 @@ def run_once(
                     "consecutive_failures": (int(watch.get("consecutive_failures") or 0) + 1)
                     if status == "failed"
                     else 0,
+                    "search_progress": None,
                 },
             )
+            finished.add(wid)
             log.info("Watch %s: %d searches, %d failed, %d fares stored", wid, len(queries), failed, written)
     except Exception as e:
         _err(stats, None, f"{type(e).__name__}: {e}")
         if run_id:
             store.finish_run(run_id, _run_fields(stats, "failed"))
         raise
+    finally:
+        # Routes this run did not finish (out of time, an error, a bad setting)
+        # must not show a progress bar that never moves.
+        for w in watches:
+            if str(w["id"]) not in finished:
+                _progress(store, str(w["id"]), None, dry_run)
 
     if run_id:
         store.finish_run(run_id, _run_fields(stats, stats.status))

@@ -1,6 +1,7 @@
 import type { Session } from "@supabase/supabase-js";
 import { staleAlertIds } from "./lib/alerts";
 import { repairPush } from "./lib/push";
+import { searchActive } from "./lib/collector";
 import { useCallback, useEffect, useState } from "react";
 import { Alerts } from "./components/Alerts";
 import { Connect, NotOwner, SignIn } from "./components/Auth";
@@ -137,6 +138,14 @@ export default function App() {
     // A phone whose notification subscription expired gets a fresh one quietly.
     if (owner) repairPush().catch(() => undefined);
   }, [owner, reload]);
+
+  // While a route is being searched, follow its progress bar and pick up its prices.
+  const searching = data.watches.some((w) => searchActive(w));
+  useEffect(() => {
+    if (!owner || !searching) return;
+    const t = setTimeout(reload, 5000);
+    return () => clearTimeout(t);
+  }, [owner, searching, data, reload]);
 
   useEffect(() => {
     const onVisible = () => document.visibilityState === "visible" && owner && reload();

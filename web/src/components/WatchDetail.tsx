@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
-import { searchPending, startCollector } from "../lib/collector";
+import { searchActive, searchPending, startCollector } from "../lib/collector";
 import { airlinesLabel, day, duration, money, nightsBetween, stopsLabel, tripDates } from "../lib/format";
 import { must, supabase } from "../lib/supabase";
 import type { BestByStops, BestCurrent, DailyPrice, HotelBest, HotelWatch, Observation, Preferences, Watch } from "../lib/types";
 import { hotelLabel, hotelPrice, stayDates } from "./HotelDetail";
 import { PriceChart } from "./PriceChart";
 import { airlineRuleText } from "./AirlinePicker";
-import { routeLabel } from "./Radar";
+import { group, routeLabel } from "./Radar";
+import { SearchProgressBar } from "./SearchProgressBar";
 import { allowedKinds, fareStopsText, groupFares, stopChoices, tradeOff } from "../lib/stops";
 import { ChoiceTags, ErrorBox, Section, Spinner, VerdictBadge } from "./ui";
 
@@ -40,20 +41,10 @@ export function WatchDetail({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [startNote, setStartNote] = useState<string | null>(note);
-  const [polls, setPolls] = useState(0);
   const pending = searchPending(watch);
   const choices = stopChoices(byStops);
   const choiceNote = tradeOff(choices);
 
-  // While a search is under way, look for its prices every few seconds.
-  useEffect(() => {
-    if (!pending || polls >= 30) return;
-    const t = setTimeout(() => {
-      setPolls((n) => n + 1);
-      onChanged();
-    }, 8000);
-    return () => clearTimeout(t);
-  }, [pending, polls, onChanged]);
 
   useEffect(() => {
     let live = true;
@@ -140,7 +131,6 @@ export function WatchDetail({
     try {
       must(await supabase().from("watches").update({ next_check_at: new Date().toISOString() }).eq("id", watch.id));
       setStartNote(await startCollector());
-      setPolls(0);
       onChanged();
     } catch (e) {
       setError((e as Error).message);
@@ -171,6 +161,16 @@ export function WatchDetail({
         {best && (
           <div className="mt-4">
             <div className="text-3xl font-bold">{money(best.price, best.currency)}</div>
+            {(() => {
+              const g = group(watch, prefs);
+              if (g.people < 2) return null;
+              return (
+                <div className="hint">
+                  Total for {g.label}
+                  {g.seats ? ` · ${money(Number(best.price) / g.seats, best.currency)} each` : ""}
+                </div>
+              );
+            })()}
             <div className="hint">
               {tripDates(best.depart_date, best.return_date)}
               {best.return_date && ` · ${nightsBetween(best.depart_date, best.return_date)} nights`} ·{" "}
@@ -234,13 +234,10 @@ export function WatchDetail({
 
       {pending && (
         <div className="card text-sm">
-          {polls < 30 ? (
-            <div className="flex items-center gap-2 font-medium">
-              <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-brand-600" />
-              {watch.last_checked_at ? "Checking prices again…" : "Searching flights for this route…"}
-            </div>
+          {searchActive(watch) ? (
+            <SearchProgressBar watch={watch} />
           ) : (
-            <p className="font-medium">Still waiting for the search to start.</p>
+            <p className="font-medium">This search is taking much longer than usual. Open this route again in a while.</p>
           )}
           {startNote && <p className="hint mt-1">{startNote}</p>}
         </div>

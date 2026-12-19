@@ -3,7 +3,22 @@ import { stopChoices, tradeOff } from "../lib/stops";
 import type { BestByStops, BestCurrent, CollectorRun, DailyPrice, HotelBest, HotelWatch, Preferences, Watch } from "../lib/types";
 import { hotelLabel, hotelPrice, stayDates } from "./HotelDetail";
 import { PriceChart } from "./PriceChart";
+import { SearchProgressBar } from "./SearchProgressBar";
+import { searchActive } from "../lib/collector";
 import { ChoiceTags, Empty, VerdictBadge } from "./ui";
+
+/** Who a route's prices are for: its own traveller counts, or the Settings defaults. */
+export function group(w: Watch, prefs: Preferences | null) {
+  const n = (v: number | null | undefined, d: number | undefined) => v ?? d ?? 0;
+  const adults = n(w.adults, prefs?.adults ?? 1);
+  const children = n(w.children, prefs?.children);
+  const seat = n(w.infants_in_seat, prefs?.infants_in_seat);
+  const lap = n(w.infants_on_lap, prefs?.infants_on_lap);
+  const people = adults + children + seat + lap;
+  // Lap infants pay a small fee, so a per-seat share would mislead.
+  const seats = lap ? null : adults + children + seat;
+  return { people, seats, label: people === 1 ? "1 traveller" : `${people} travellers` };
+}
 
 export function routeLabel(w: Watch, prefs: Preferences | null): string {
   const origins = w.origins?.length ? w.origins : prefs?.default_origins ?? [];
@@ -75,6 +90,7 @@ export function Radar({
                 </div>
                 <div className="shrink-0 text-right">
                   <div className="text-xl font-bold">{b ? money(b.price, b.currency) : "–"}</div>
+                  {b && group(w, prefs).people > 1 && <div className="hint">total, {group(w, prefs).label}</div>}
                   {b && <VerdictBadge verdict={b.verdict} confidence={b.confidence} />}
                 </div>
               </div>
@@ -105,16 +121,22 @@ export function Radar({
                   <PriceChart daily={d} height={44} compact />
                 </div>
               )}
-              <div className="hint mt-2 flex justify-between">
-                <span>
-                  {w.last_status === "config_error" ? (
+              {searchActive(w) ? (
+                <div className="mt-2">
+                  <SearchProgressBar watch={w} compact />
+                </div>
+              ) : (
+                <div className="hint mt-2 flex justify-between">
+                  <span>
+                    {w.last_status === "config_error" ? (
                     <span className="text-red-600 dark:text-red-400">Needs attention</span>
                   ) : (
                     `Checked ${ago(w.last_checked_at)}`
                   )}
                 </span>
-                <span>{w.booked_at ? "Booked" : w.active ? `Next ${until(w.next_check_at)}` : "Paused"}</span>
-              </div>
+                  <span>{w.booked_at ? "Booked" : w.active ? `Next ${until(w.next_check_at)}` : "Paused"}</span>
+                </div>
+              )}
             </button>
           );
         })

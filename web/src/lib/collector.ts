@@ -8,7 +8,7 @@ export async function startCollector(): Promise<string> {
 }
 
 export const START_MESSAGES: Record<string, string> = {
-  started: "Searching now. Prices usually appear in about a minute.",
+  started: "Searching now. Most searches take 1 to 3 minutes.",
   recently_started: "A search is already running. It picks this up before it finishes.",
   missing_token:
     "Saved, but it can't search right away: add a GitHub token in Settings > Collector. Until then it waits for GitHub's own schedule, which can take many hours.",
@@ -53,4 +53,13 @@ export function startStatusText(s: StartStatus | null): { ok: boolean; text: str
 export function searchPending(w: { active: boolean; next_check_at: string; last_checked_at: string | null }, now = Date.now()): boolean {
   if (!w.active) return false;
   return new Date(w.next_check_at).getTime() <= now;
+}
+
+/** True while a route's search is running or was asked for in the last 10 minutes: worth following live. */
+export function searchActive(
+  w: { active: boolean; next_check_at: string; last_checked_at: string | null; search_progress?: unknown },
+  now = Date.now(),
+): boolean {
+  if (!searchPending(w, now)) return false;
+  return !!w.search_progress || now - new Date(w.next_check_at).getTime() < 10 * 60_000;
 }

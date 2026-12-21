@@ -1,3 +1,6 @@
+import { getLang, t, tn } from "../lib/i18n";
+import { hotelChineseName, placeName } from "../lib/names";
+import { reasonText } from "../lib/reasons";
 import { useEffect, useState } from "react";
 import { nameKey } from "../lib/booking";
 import { day, money } from "../lib/format";
@@ -10,12 +13,12 @@ import { routeLabel } from "./Radar";
 import { ErrorBox, Section, Spinner, VerdictBadge } from "./ui";
 
 export function hotelLabel(h: HotelWatch): string {
-  return h.hotel_query ? `${h.hotel_query} · ${h.city}` : `Hotels in ${h.city}`;
+  return h.hotel_query ? `${h.hotel_query} · ${h.city}` : t("Hotels in {city}", { city: h.city });
 }
 
 export function stayDates(h: { checkin: string; checkout: string }): string {
   const n = Math.round((Date.parse(h.checkout) - Date.parse(h.checkin)) / 86400000);
-  return `${day(h.checkin, false)} – ${day(h.checkout)} · ${n} night${n === 1 ? "" : "s"}`;
+  return `${day(h.checkin, false)} – ${day(h.checkout)} · ${tn(n, "{n} night", "{n} nights")}`;
 }
 
 /** "RM1,075 (US$239)" when the quote was in another currency. */
@@ -47,6 +50,20 @@ export function HotelDetail({
   const [list, setList] = useState<HotelObservation[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // In Chinese, the cheapest hotel's Chinese name from OpenStreetMap, when it has one.
+  const [bestZh, setBestZh] = useState<string | null>(null);
+  const lang = getLang();
+  useEffect(() => {
+    setBestZh(null);
+    if (lang === "en" || !best?.hotel_name) return;
+    let live = true;
+    hotelChineseName(best.hotel_name, hotel.city)
+      .then((zh) => live && setBestZh(zh ? placeName({ name: best.hotel_name, name_zh: zh }) : null))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [lang, best?.hotel_name, hotel.city]);
   const [openRow, setOpenRow] = useState<number | null>(null);
 
   useEffect(() => {
@@ -92,7 +109,7 @@ export function HotelDetail({
   };
 
   const remove = async () => {
-    if (!confirm("Stop watching this hotel? Prices already collected are deleted with it.")) return;
+    if (!confirm(t("Stop watching this hotel? Prices already collected are deleted with it."))) return;
     setBusy(true);
     try {
       must(await supabase().from("hotel_watches").delete().eq("id", hotel.id));
@@ -105,7 +122,7 @@ export function HotelDetail({
 
   const markBooked = async () => {
     const guess = best?.total_myr ? String(Math.round(best.total_myr)) : "";
-    const paid = prompt("Booked! What did you pay in RM for the stay? (optional)", guess);
+    const paid = prompt(t("Booked! What did you pay in RM for the stay? (optional)"), guess);
     if (paid === null) return;
     const n = Number(paid.replace(/[^\d.]/g, ""));
     await update({ active: false, booked_at: new Date().toISOString(), booked_price: paid.trim() && n > 0 ? n : null });
@@ -184,12 +201,12 @@ export function HotelDetail({
             </p>
             {trip && (
               <a className="hint underline" href={`#/watch/${trip.id}`}>
-                Trip flight: {routeLabel(trip, prefs)}
+                {t("Trip flight:")} {routeLabel(trip, prefs)}
               </a>
             )}
             {hotel.follow_flight && (
               <p className="mt-1 text-sm">
-                <span className="font-medium">Dates follow your flight.</span> {hotel.dates_note ?? ""}
+                <span className="font-medium">{t("Dates follow your flight.")}</span> {hotel.dates_note ?? ""}
               </p>
             )}
           </div>
@@ -200,32 +217,33 @@ export function HotelDetail({
           <div className="mt-4">
             <div className="text-3xl font-bold">{hotelPrice(best.total_myr, best.price_total, best.currency)}</div>
             <div className="hint">
-              for the stay
-              {best.nightly_myr ? ` · ${money(best.nightly_myr)} a night` : ""}
-              {best.currency !== "MYR" && ` · quoted ${money(best.price_total, best.currency)}`}
+              {t("for the stay")}
+              {best.nightly_myr ? ` · ${t("{price} a night", { price: money(best.nightly_myr) })}` : ""}
+              {best.currency !== "MYR" && ` · ${t("quoted {price}", { price: money(best.price_total, best.currency) })}`}
             </div>
             <div className="mt-1 font-medium">
-              {best.hotel_name}
+              {bestZh ?? best.hotel_name}
               <span className="hint font-normal">
+                {bestZh ? ` · ${best.hotel_name}` : ""}
                 {best.stars ? ` · ${best.stars}★` : ""}
-                {best.rating ? ` · ${best.rating} (${best.reviews ?? 0} reviews)` : ""}
+                {best.rating ? ` · ${tn(best.reviews ?? 0, "{rating} ({n} review)", "{rating} ({n} reviews)", { rating: best.rating })}` : ""}
               </span>
             </div>
-            {best.deal && <p className="mt-1 text-sm text-emerald-700 dark:text-emerald-400">Google: {best.deal}</p>}
+            {best.deal && <p className="mt-1 text-sm text-emerald-700 dark:text-emerald-400">{t("Google: {deal}", { deal: best.deal })}</p>}
             {best.reasons && best.reasons.length > 0 && (
               <ul className="mt-3 space-y-1 rounded-xl bg-slate-50 p-3 text-sm dark:bg-slate-950">
                 {best.reasons.map((r, i) => (
-                  <li key={i}>• {r}</li>
+                  <li key={i}>• {reasonText(r)}</li>
                 ))}
               </ul>
             )}
             {best.seller_name && (
               <div className="mt-3 rounded-xl bg-slate-50 p-3 text-sm dark:bg-slate-950">
-                Cheapest seller: <span className="font-semibold">{best.seller_name}</span>
-                {best.seller_price !== null && ` · ${money(best.seller_price, best.currency)} total`}
+                {t("Cheapest seller:")} <span className="font-semibold">{best.seller_name}</span>
+                {best.seller_price !== null && ` · ${t("{price} total", { price: money(best.seller_price, best.currency) })}`}
                 {(best.sellers ?? []).length > 1 && (
                   <div className="hint mt-1">
-                    Also:{" "}
+                    {t("Also:")}{" "}
                     {(best.sellers ?? [])
                       .slice(1, 4)
                       .map((x) => `${x.name} ${money(x.price, x.currency ?? best.currency)}`)
@@ -237,25 +255,26 @@ export function HotelDetail({
             <div className="mt-3 space-y-2">
               {best.seller_url && best.seller_name && (
                 <a className="btn-primary w-full" href={best.seller_url} target="_blank" rel="noreferrer">
-                  Book with {best.seller_name}
+                  {t("Book with {seller}", { seller: best.seller_name })}
                 </a>
               )}
               {best.page_url && (
                 <a className={best.seller_url ? "btn-ghost w-full" : "btn-primary w-full"} href={best.page_url} target="_blank" rel="noreferrer">
-                  Compare all prices on Google Hotels
+                  {t("Compare all prices on Google Hotels")}
                 </a>
               )}
             </div>
           </div>
         ) : (
           <p className="hint mt-3">
-            {hotel.last_checked_at ? "No price yet." : "Prices appear after the next check (usually within the hour)."}
+            {hotel.last_checked_at ? t("No price yet.") : t("Prices appear after the next check (usually within the hour).")}
           </p>
         )}
         {hotel.booked_at && (
           <p className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">
-            Booked on {day(hotel.booked_at.slice(0, 10))}
-            {hotel.booked_price ? ` for ${money(hotel.booked_price)}` : ""}. Checks are stopped.
+            {hotel.booked_price
+              ? t("Booked on {day} for {price}. Checks are stopped.", { day: day(hotel.booked_at.slice(0, 10)), price: money(hotel.booked_price) })
+              : t("Booked on {day}. Checks are stopped.", { day: day(hotel.booked_at.slice(0, 10)) })}
           </p>
         )}
         {hotel.last_error && hotel.last_status !== "ok" && (
@@ -264,8 +283,12 @@ export function HotelDetail({
       </div>
 
       <Section
-        title={focusName ? "Book or compare elsewhere" : "Search booking sites"}
-        note={focusName ? `${focusName}, your dates and ${guests} guest${guests === 1 ? "" : "s"}, already filled in.` : `Hotels in ${hotel.city} for your dates.`}
+        title={focusName ? t("Book or compare elsewhere") : t("Search booking sites")}
+        note={
+          focusName
+            ? tn(guests, "{hotel}, your dates and {n} guest, already filled in.", "{hotel}, your dates and {n} guests, already filled in.", { hotel: focusName })
+            : t("Hotels in {city} for your dates.", { city: hotel.city })
+        }
       >
         <HotelLinks
           key={focusName ?? "city"}
@@ -279,12 +302,12 @@ export function HotelDetail({
 
       <HotelQuotes hotel={hotel} hotelNames={quoteNames} google={googleFor} />
 
-      <Section title="Cheapest stay per day" note="Lowest matching total for your dates on each day it was checked, in RM.">
+      <Section title={t("Cheapest stay per day")} note={t("Lowest matching total for your dates on each day it was checked, in RM.")}>
         {daily === null ? <Spinner /> : <PriceChart daily={chart} budget={budgetStay} />}
       </Section>
 
       {list.length > 0 && (
-        <Section title="Hotels from the last check" note="Matching your stars and rating. Tap a hotel to shortlist it, follow its price or book it elsewhere; tap a price to see every seller on Google.">
+        <Section title={t("Hotels from the last check")} note={t("Matching your stars and rating. Tap a hotel to shortlist it, follow its price or book it elsewhere; tap a price to see every seller on Google.")}>
           <ul className="divide-y divide-slate-100 dark:divide-slate-800">
             {list.slice(0, 15).map((o) => {
               const myr = inMyr(o);
@@ -296,7 +319,7 @@ export function HotelDetail({
                   <button className="min-w-0 text-left text-sm" onClick={() => setOpenRow(isOpen ? null : o.id)}>
                     <div className="truncate font-medium">
                       {prof?.shortlisted ? "★ " : ""}
-                      {o.hotel_name}
+                      {placeName({ name: o.hotel_name })}
                     </div>
                     <div className="hint truncate">
                       {[o.stars ? `${o.stars}★` : null, o.rating ? `${o.rating} (${o.reviews ?? 0})` : null, o.deal]
@@ -318,7 +341,7 @@ export function HotelDetail({
                     <HotelLinks stay={stayFor(o.hotel_name)} prefs={prefs} profile={prof} onChanged={onChanged} />
                     {!(hotel.hotel_query && nameKey(o.hotel_name).includes(nameKey(hotel.hotel_query))) && (
                       <button className="btn-ghost w-full text-sm" disabled={busy} onClick={() => follow(o.hotel_name)}>
-                        Follow this hotel's price
+                        {t("Follow this hotel's price")}
                       </button>
                     )}
                   </div>
@@ -333,17 +356,17 @@ export function HotelDetail({
       <ErrorBox error={error} />
       <div className="grid grid-cols-3 gap-2">
         <button className="btn-ghost" onClick={onEdit} disabled={busy}>
-          Edit
+          {t("Edit")}
         </button>
         <button
           className="btn-ghost"
           disabled={busy || !!hotel.booked_at}
           onClick={() => update(hotel.active ? { active: false } : { active: true, next_check_at: new Date().toISOString() })}
         >
-          {hotel.active ? "Pause" : "Resume"}
+          {hotel.active ? t("Pause") : t("Resume")}
         </button>
         <button className="btn-danger" onClick={remove} disabled={busy}>
-          Remove
+          {t("Remove")}
         </button>
       </div>
       {hotel.booked_at ? (
@@ -352,15 +375,15 @@ export function HotelDetail({
           disabled={busy}
           onClick={() => update({ booked_at: null, booked_price: null, active: true, next_check_at: new Date().toISOString() })}
         >
-          Not booked after all: watch again
+          {t("Not booked after all: watch again")}
         </button>
       ) : (
         <button className="btn-ghost w-full" disabled={busy} onClick={markBooked}>
-          Mark as booked
+          {t("Mark as booked")}
         </button>
       )}
       <a className="btn-ghost w-full" href={`#/plan/new?hotel=${hotel.id}`}>
-        Plan the days from this hotel
+        {t("Plan the days from this hotel")}
       </a>
     </div>
   );

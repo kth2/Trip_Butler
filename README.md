@@ -60,6 +60,7 @@ All of these are on the app's *Settings* screen (stored in the `preferences` row
 
 | Setting | Meaning | Starting value |
 | --- | --- | --- |
+| `language` | App language: English, 简体中文 (Simplified) or 繁體中文 (Traditional). Also sets alert text and shows Chinese names for airports, cities and attractions where one is known | English |
 | `default_origins` | Departure airports used when a route has none | none, choose on first use |
 | `departure_countries` | Countries whose airports show as quick picks (any airport can still be chosen by GPS or typing) | Malaysia |
 | `adults` ✱ `children` ✱ `infants_in_seat` ✱ `infants_on_lap` ✱ | Travellers, priced as a group | 1 adult |

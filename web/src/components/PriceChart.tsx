@@ -1,3 +1,4 @@
+import { t } from "../lib/i18n";
 import { buildChart } from "../lib/chart";
 import { day, money } from "../lib/format";
 import type { DailyPrice } from "../lib/types";
@@ -17,7 +18,7 @@ export function PriceChart({
   const prices = daily.map((d) => Number(d.min_price));
   const g = buildChart(prices, width, height, compact ? 4 : 10, compact ? null : budget ?? null);
   if (daily.length === 0) {
-    return compact ? null : <p className="hint py-6 text-center">No prices yet. The first check fills this in.</p>;
+    return compact ? null : <p className="hint py-6 text-center">{t("No prices yet. The first check fills this in.")}</p>;
   }
   const last = g.points[g.points.length - 1];
   return (
@@ -26,7 +27,7 @@ export function PriceChart({
         viewBox={`0 0 ${width} ${height}`}
         className="w-full overflow-visible"
         role="img"
-        aria-label={`Cheapest price per day, from ${money(Math.min(...prices))} to ${money(Math.max(...prices))}`}
+        aria-label={t("Cheapest price per day, from {low} to {high}", { low: money(Math.min(...prices)), high: money(Math.max(...prices)) })}
       >
         {!compact && (
           <>

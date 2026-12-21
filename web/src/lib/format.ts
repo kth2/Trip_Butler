@@ -1,3 +1,5 @@
+import { getLang, t, tn } from "./i18n";
+
 export function money(value: number | null | undefined, currency = "MYR"): string {
   if (value === null || value === undefined || Number.isNaN(Number(value))) return "–";
   const n = Math.round(Number(value));
@@ -11,6 +13,7 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 export function day(iso: string | null | undefined, withYear = true): string {
   if (!iso) return "–";
   const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
+  if (getLang() !== "en") return `${withYear ? `${y}年` : ""}${m}月${d}日`;
   return `${d} ${MONTHS[m - 1]}${withYear ? ` ${y}` : ""}`;
 }
 
@@ -31,34 +34,34 @@ export function duration(minutes: number | null | undefined): string {
   if (!minutes) return "–";
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
-  return m ? `${h}h ${m}m` : `${h}h`;
+  return m ? t("{h}h {m}m", { h, m }) : t("{h}h", { h });
 }
 
 export function ago(iso: string | null | undefined, now: Date = new Date()): string {
-  if (!iso) return "never";
+  if (!iso) return t("never");
   const mins = Math.round((now.getTime() - new Date(iso).getTime()) / 60000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins} min ago`;
+  if (mins < 1) return t("just now");
+  if (mins < 60) return t("{n} min ago", { n: mins });
   const h = Math.round(mins / 60);
-  if (h < 48) return `${h} h ago`;
-  return `${Math.round(h / 24)} days ago`;
+  if (h < 48) return t("{n} h ago", { n: h });
+  return t("{n} days ago", { n: Math.round(h / 24) });
 }
 
 export function until(iso: string | null | undefined, now: Date = new Date()): string {
   if (!iso) return "–";
   const mins = Math.round((new Date(iso).getTime() - now.getTime()) / 60000);
-  if (mins <= 0) return "due now";
-  if (mins < 60) return `in ${mins} min`;
-  return `in ${Math.round(mins / 60)} h`;
+  if (mins <= 0) return t("due now");
+  if (mins < 60) return t("in {n} min", { n: mins });
+  return t("in {n} h", { n: Math.round(mins / 60) });
 }
 
 export function stopsLabel(stops: number | null | undefined): string {
   if (stops === null || stops === undefined) return "";
-  return stops === 0 ? "Direct" : `${stops} stop${stops > 1 ? "s" : ""}`;
+  return stops === 0 ? t("Direct") : tn(stops, "{n} stop", "{n} stops");
 }
 
 /** Airline names when known ("AirAsia, Malaysia Airlines"), else the codes. */
 export function airlinesLabel(f: { airline_names?: string[] | null; airlines?: string[] | null }): string {
   const names = f.airline_names?.length ? f.airline_names : f.airlines ?? [];
-  return names.join(", ");
+  return names.join(getLang() === "en" ? ", " : "、");
 }

@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from butler_collector import localize
 from butler_collector.models import airlines_allowed
 
 ENGINE_VERSION = "v1"
@@ -188,15 +189,12 @@ def should_alert(
     return candidate_price <= float(last_price) * (1 - drop)
 
 
-def alert_text(o: dict[str, Any], s: Score, watch_name: str | None) -> tuple[str, str]:
+def alert_text(o: dict[str, Any], s: Score, watch_name: str | None, lang: str | None = "en") -> tuple[str, str]:
     d1 = str(o["depart_date"])[:10]
-    dates = d1 + (f" to {str(o['return_date'])[:10]}" if o.get("return_date") else "")
-    title = f"{'Target price' if s.target_hit else 'Buy'}: {o['origin']}→{o['destination']} {fmt_myr(float(o['price']))}"
-    if watch_name:
-        title += f" ({watch_name})"
+    dates = localize.dates(d1, str(o["return_date"])[:10] if o.get("return_date") else None, lang)
+    title = localize.flight_title(s.target_hit, f"{o['origin']}→{o['destination']}", fmt_myr(float(o["price"])), watch_name, lang)
     airlines = ", ".join(o.get("airlines") or [])
-    body = f"{dates}. {airlines}. " + " ".join(s.reasons[-2:])
-    return title, body.strip()
+    return title, localize.body([dates, airlines], s.reasons[-2:], lang)
 
 
 def score_and_alert(
@@ -246,7 +244,7 @@ def score_and_alert(
     )
     if not (crossed and prefs.get("alerts_enabled", True)) and not should_alert(float(o["price"]), last, prefs, now):
         return {"scored": len(scores), "alert": None}
-    title, body = alert_text(o, s, watch_name)
+    title, body = alert_text(o, s, watch_name, localize.language(prefs))
     score_id = store.score_id(o["id"], ENGINE_VERSION)
     alert = store.create_alert(
         {

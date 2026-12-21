@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type { Baggage, Cabin, MaxStops, TripType, Watch } from "./types";
 
 /** Form state: empty string means "use my default setting". */
@@ -61,24 +62,24 @@ const num = (v: string) => (v.trim() === "" ? null : Number(v));
 const opt = <T extends string>(v: "" | T) => (v === "" ? null : v);
 
 export function validate(f: WatchFormState): string | null {
-  if (!/^[A-Z]{3}$/.test(f.destination)) return "Pick a destination airport.";
-  if (f.origins.includes(f.destination)) return "Destination can't be one of your departure airports.";
+  if (!/^[A-Z]{3}$/.test(f.destination)) return t("Pick a destination airport.");
+  if (f.origins.includes(f.destination)) return t("Destination can't be one of your departure airports.");
   if ((f.depart_from && !f.depart_to) || (!f.depart_from && f.depart_to))
-    return "Give both window dates, or leave both empty for a rolling window.";
-  if (f.depart_from && f.depart_to && f.depart_from > f.depart_to) return "The window ends before it starts.";
+    return t("Give both window dates, or leave both empty for a rolling window.");
+  if (f.depart_from && f.depart_to && f.depart_from > f.depart_to) return t("The window ends before it starts.");
   const nmin = int(f.nights_min);
   const nmax = int(f.nights_max);
-  if (nmin !== null && nmax !== null && nmin > nmax) return "Shortest trip is longer than the longest.";
+  if (nmin !== null && nmax !== null && nmin > nmax) return t("Shortest trip is longer than the longest.");
   const iv = int(f.check_interval_hours);
-  if (iv !== null && iv < 3) return "Check every 3 hours or less often.";
-  for (const [label, v] of [["Adults", f.adults], ["Children", f.children], ["Infants", f.infants_in_seat], ["Lap infants", f.infants_on_lap]] as const) {
+  if (iv !== null && iv < 3) return t("Check every 3 hours or less often.");
+  for (const [label, v] of [[t("Adults"), f.adults], [t("Children"), f.children], [t("Infants"), f.infants_in_seat], [t("Lap infants"), f.infants_on_lap]] as const) {
     const n = int(v);
-    if (n !== null && (n < 0 || n > 9 || Number.isNaN(n))) return `${label} must be 0 to 9.`;
+    if (n !== null && (n < 0 || n > 9 || Number.isNaN(n))) return t("{label} must be 0 to 9.", { label });
   }
   const b = num(f.budget_myr);
-  if (b !== null && (Number.isNaN(b) || b <= 0)) return "Budget must be more than zero.";
-  const t = num(f.target_price_myr);
-  if (t !== null && (Number.isNaN(t) || t <= 0)) return "Target price must be more than zero.";
+  if (b !== null && (Number.isNaN(b) || b <= 0)) return t("Budget must be more than zero.");
+  const tp = num(f.target_price_myr);
+  if (tp !== null && (Number.isNaN(tp) || tp <= 0)) return t("Target price must be more than zero.");
   return null;
 }
 

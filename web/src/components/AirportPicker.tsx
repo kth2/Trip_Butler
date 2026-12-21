@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { must, supabase } from "../lib/supabase";
 import { boundingBox, nearest } from "../lib/geo";
 import type { Airport } from "../lib/types";
+import { t } from "../lib/i18n";
+import { airportCity, airportName, bothScripts, HAS_CJK, rememberAirports } from "../lib/names";
 
 /** Search any airport by code, city or name. */
 export function AirportSearch({ value, onChange }: { value: string; onChange: (code: string) => void }) {
@@ -16,7 +18,7 @@ export function AirportSearch({ value, onChange }: { value: string; onChange: (c
     }
     supabase()
       .from("airports")
-      .select("iata_code,name,municipality,country_code")
+      .select("*")
       .eq("iata_code", value)
       .maybeSingle()
       .then(({ data }) => setPicked((data as Airport) ?? { iata_code: value, name: value, municipality: null, country_code: "" }));
@@ -29,15 +31,18 @@ export function AirportSearch({ value, onChange }: { value: string; onChange: (c
       return;
     }
     const t = setTimeout(async () => {
-      const safe = term.replace(/[,()*%]/g, " ");
-      const res = await supabase()
-        .from("airports")
-        .select("iata_code,name,municipality,country_code")
-        .or(`iata_code.ilike.${safe}%,municipality.ilike.%${safe}%,name.ilike.%${safe}%`)
-        .eq("scheduled_service", true)
-        .order("airport_type")
-        .limit(12);
-      if (!res.error) setResults((res.data as Airport[]) ?? []);
+      const safe = term.replace(/[,()*%"]/g, " ");
+      // Chinese typed: look in the Chinese names, in both scripts (台北 finds 臺北).
+      const filter = HAS_CJK.test(safe)
+        ? bothScripts(safe)
+            .flatMap((x) => ["name_zh_hans", "name_zh_hant", "city_zh_hans", "city_zh_hant"].map((c) => `${c}.ilike.%${x}%`))
+            .join(",")
+        : `iata_code.ilike.${safe}%,municipality.ilike.%${safe}%,name.ilike.%${safe}%`;
+      const res = await supabase().from("airports").select("*").or(filter).eq("scheduled_service", true).order("airport_type").limit(12);
+      if (!res.error) {
+        rememberAirports((res.data as Airport[]) ?? []);
+        setResults((res.data as Airport[]) ?? []);
+      }
     }, 250);
     return () => clearTimeout(t);
   }, [q]);
@@ -48,11 +53,11 @@ export function AirportSearch({ value, onChange }: { value: string; onChange: (c
         <div className="min-w-0">
           <div className="font-semibold">{picked.iata_code}</div>
           <div className="hint truncate">
-            {[picked.municipality, picked.country_code].filter(Boolean).join(", ") || picked.name}
+            {[airportCity(picked), picked.country_code].filter(Boolean).join(", ") || airportName(picked)}
           </div>
         </div>
         <button type="button" className="text-sm font-medium text-brand-700 dark:text-brand-500" onClick={() => onChange("")}>
-          Change
+          {t("Change")}
         </button>
       </div>
     );
@@ -62,7 +67,7 @@ export function AirportSearch({ value, onChange }: { value: string; onChange: (c
     <div>
       <input
         className="input"
-        placeholder="City, airport or code, e.g. Tokyo"
+        placeholder={t("City, airport or code, e.g. Tokyo")}
         value={q}
         autoComplete="off"
         onChange={(e) => setQ(e.target.value)}
@@ -82,9 +87,9 @@ export function AirportSearch({ value, onChange }: { value: string; onChange: (c
               >
                 <span className="w-10 font-mono font-semibold">{a.iata_code}</span>
                 <span className="min-w-0">
-                  <span className="block truncate text-sm">{a.municipality || a.name}</span>
+                  <span className="block truncate text-sm">{airportCity(a) || airportName(a)}</span>
                   <span className="hint block truncate">
-                    {a.name} · {a.country_code}
+                    {airportName(a)} · {a.country_code}
                   </span>
                 </span>
               </button>
@@ -94,7 +99,8 @@ export function AirportSearch({ value, onChange }: { value: string; onChange: (c
       )}
       {q.trim().length >= 2 && results.length === 0 && (
         <button type="button" className="hint mt-1 underline" onClick={() => /^[A-Za-z]{3}$/.test(q.trim()) && onChange(q.trim().toUpperCase())}>
-          No match. {/^[A-Za-z]{3}$/.test(q.trim()) ? `Use code ${q.trim().toUpperCase()} anyway` : "Try a 3-letter code."}
+          {t("No match.")}{" "}
+          {/^[A-Za-z]{3}$/.test(q.trim()) ? t("Use code {code} anyway", { code: q.trim().toUpperCase() }) : t("Try a 3-letter code.")}
         </button>
       )}
     </div>
@@ -105,7 +111,7 @@ type Nearby = Airport & { km: number };
 
 function locate(): Promise<GeolocationPosition> {
   return new Promise((resolve, reject) => {
-    if (!("geolocation" in navigator)) return reject(new Error("This browser can't share your location."));
+    if (!("geolocation" in navigator)) return reject(new Error(t("This browser can't share your location.")));
     navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 });
   });
 }
@@ -115,7 +121,7 @@ async function airportsNear(lat: number, lon: number): Promise<Nearby[]> {
   const b = boundingBox(lat, lon, km);
   const res = await supabase()
     .from("airports")
-    .select("iata_code,name,municipality,country_code,latitude,longitude,airport_type")
+    .select("*")
     .eq("scheduled_service", true)
     .gte("latitude", b.minLat)
     .lte("latitude", b.maxLat)
@@ -128,9 +134,9 @@ async function airportsNear(lat: number, lon: number): Promise<Nearby[]> {
 
 function locationError(e: unknown): string {
   const code = (e as GeolocationPositionError)?.code;
-  if (code === 1) return "Location is blocked for this app. Allow it in your browser's site settings, or type the airport below.";
-  if (code === 2 || code === 3) return "Couldn't get your location just now. Try again, or type the airport below.";
-  return (e as Error)?.message || "Couldn't find your location.";
+  if (code === 1) return t("Location is blocked for this app. Allow it in your browser's site settings, or type the airport below.");
+  if (code === 2 || code === 3) return t("Couldn't get your location just now. Try again, or type the airport below.");
+  return (e as Error)?.message || t("Couldn't find your location.");
 }
 
 /**
@@ -162,7 +168,7 @@ export function OriginChips({
       const pos = await locate();
       const list = await airportsNear(pos.coords.latitude, pos.coords.longitude);
       setNearby(list);
-      if (list.length === 0) setGeoMsg("No airports with scheduled flights within 250 km. Type one below.");
+      if (list.length === 0) setGeoMsg(t("No airports with scheduled flights within 250 km. Type one below."));
       else if (value.length === 0) onChange([list[0].iata_code]);
     } catch (e) {
       setGeoMsg(locationError(e));
@@ -200,14 +206,14 @@ export function OriginChips({
     <div className="space-y-2">
       <div className="flex flex-wrap gap-2">
         <button type="button" className="chip bg-white text-brand-700 ring-brand-700 dark:bg-slate-950 dark:text-brand-500" onClick={near} disabled={locating}>
-          {locating ? "Finding you…" : "📍 Near me"}
+          {locating ? t("Finding you…") : `📍 ${t("Near me")}`}
         </button>
         <button
           type="button"
           className="chip bg-white text-brand-700 ring-brand-700 dark:bg-slate-950 dark:text-brand-500"
           onClick={() => setTyping(!typing)}
         >
-          ⌨️ Type an airport
+          ⌨️ {t("Type an airport")}
         </button>
       </div>
       {geoMsg && <p className="hint">{geoMsg}</p>}
@@ -222,21 +228,21 @@ export function OriginChips({
       )}
       {nearby.length > 0 && (
         <div>
-          <p className="hint mb-1">Nearest to you</p>
+          <p className="hint mb-1">{t("Nearest to you")}</p>
           <div className="flex flex-wrap gap-2">
-            {nearby.map((a) => chip(a.iata_code, `${a.municipality || a.name} · ${Math.round(a.km)} km`, a.name))}
+            {nearby.map((a) => chip(a.iata_code, `${airportCity(a) || airportName(a)} · ${Math.round(a.km)} km`, airportName(a)))}
           </div>
         </div>
       )}
-      {others.length > 0 && <div className="flex flex-wrap gap-2">{others.map((c) => chip(c, null, "Tap to remove"))}</div>}
+      {others.length > 0 && <div className="flex flex-wrap gap-2">{others.map((c) => chip(c, null, t("Tap to remove")))}</div>}
       {airports.length > 0 ? (
         <div className="flex flex-wrap gap-2">
           {airports
             .filter((a) => !nearby.some((n) => n.iata_code === a.iata_code))
-            .map((a) => chip(a.iata_code, a.municipality, a.name))}
+            .map((a) => chip(a.iata_code, airportCity(a), airportName(a)))}
         </div>
       ) : (
-        <p className="hint">No quick picks loaded yet. Use Near me or type an airport.</p>
+        <p className="hint">{t("No quick picks loaded yet. Use Near me or type an airport.")}</p>
       )}
     </div>
   );
@@ -249,7 +255,7 @@ export function useDepartureAirports(countries: string[] | undefined): Airport[]
     if (!key) return;
     supabase()
       .from("airports")
-      .select("iata_code,name,municipality,country_code")
+      .select("*")
       .in("country_code", key.split(","))
       .eq("scheduled_service", true)
       .order("country_code")

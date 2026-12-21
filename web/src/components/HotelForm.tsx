@@ -1,3 +1,4 @@
+import { t, tn } from "../lib/i18n";
 import { useEffect, useState } from "react";
 import { must, supabase } from "../lib/supabase";
 import { stayFromFlight, type TripFlight } from "../lib/stay";
@@ -102,10 +103,10 @@ export function HotelForm({
 
   const save = async () => {
     setError(null);
-    if (f.city.trim().length < 2) return setError("Type the city or area to stay in.");
-    if (!f.checkin || !f.checkout || nights === null || nights < 1) return setError("Pick a check-out date after check-in.");
-    if (nights > 30) return setError("Stays up to 30 nights can be watched.");
-    if (f.checkin <= new Date().toISOString().slice(0, 10)) return setError("Check-in must be in the future.");
+    if (f.city.trim().length < 2) return setError(t("Type the city or area to stay in."));
+    if (!f.checkin || !f.checkout || nights === null || nights < 1) return setError(t("Pick a check-out date after check-in."));
+    if (nights > 30) return setError(t("Stays up to 30 nights can be watched."));
+    if (f.checkin <= new Date().toISOString().slice(0, 10)) return setError(t("Check-in must be in the future."));
     const num = (v: string) => (v.trim() === "" ? null : Number(v));
     const row = {
       city: f.city.trim(),
@@ -141,15 +142,15 @@ export function HotelForm({
 
   return (
     <div className="space-y-3">
-      <Section title={hotel ? "Edit hotel watch" : "Watch hotel prices"} note="Prices come from Google Hotels for your exact dates and guests.">
-        <Field label="City or area">
-          <input className="input" placeholder="e.g. Bangkok, Shinjuku, Seoul" value={f.city} onChange={(e) => set("city", e.target.value)} />
+      <Section title={hotel ? t("Edit hotel watch") : t("Watch hotel prices")} note={t("Prices come from Google Hotels for your exact dates and guests.")}>
+        <Field label={t("City or area")}>
+          <input className="input" placeholder={t("e.g. Bangkok, Shinjuku, Seoul")} value={f.city} onChange={(e) => set("city", e.target.value)} />
         </Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Check-in">
+          <Field label={t("Check-in")}>
             <input className="input" type="date" value={f.checkin} disabled={!!fromFlight} onChange={(e) => set("checkin", e.target.value)} />
           </Field>
-          <Field label="Check-out" hint={nights && nights > 0 ? `${nights} night${nights > 1 ? "s" : ""}` : undefined}>
+          <Field label={t("Check-out")} hint={nights && nights > 0 ? tn(nights, "{n} night", "{n} nights") : undefined}>
             <input
               className="input"
               type="date"
@@ -160,7 +161,7 @@ export function HotelForm({
           </Field>
         </div>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Guests">
+          <Field label={t("Guests")}>
             <input
               className="input"
               inputMode="numeric"
@@ -169,38 +170,38 @@ export function HotelForm({
               onChange={(e) => set("adults", e.target.value.replace(/\D/g, ""))}
             />
           </Field>
-          <Field label="Most per night (RM)" hint="Only a Buy within this sends an alert.">
+          <Field label={t("Most per night (RM)")} hint={t("Only a Buy within this sends an alert.")}>
             <input
               className="input"
               inputMode="decimal"
-              placeholder="flexible"
+              placeholder={t("flexible")}
               value={f.budget_night_myr}
               onChange={(e) => set("budget_night_myr", e.target.value.replace(/[^\d.]/g, ""))}
             />
           </Field>
-          <Field label="Stars">
+          <Field label={t("Stars")}>
             <select className="input" value={f.min_stars} onChange={(e) => set("min_stars", e.target.value)}>
-              <option value="">Any</option>
-              <option value="3">3 stars and up</option>
-              <option value="4">4 stars and up</option>
-              <option value="5">5 stars</option>
+              <option value="">{t("Any")}</option>
+              <option value="3">{t("3 stars and up")}</option>
+              <option value="4">{t("4 stars and up")}</option>
+              <option value="5">{t("5 stars")}</option>
             </select>
           </Field>
-          <Field label="Guest rating">
+          <Field label={t("Guest rating")}>
             <select className="input" value={f.min_rating} onChange={(e) => set("min_rating", e.target.value)}>
-              <option value="">Any</option>
-              <option value="3.5">3.5 and up</option>
-              <option value="4">4.0 and up</option>
-              <option value="4.5">4.5 and up</option>
+              <option value="">{t("Any")}</option>
+              <option value="3.5">{t("{n} and up", { n: "3.5" })}</option>
+              <option value="4">{t("{n} and up", { n: "4.0" })}</option>
+              <option value="4.5">{t("{n} and up", { n: "4.5" })}</option>
             </select>
           </Field>
         </div>
-        <Field label="One hotel only (optional)" hint="Type part of its name to follow that hotel's price instead of the cheapest.">
-          <input className="input" placeholder="e.g. Centara" value={f.hotel_query} onChange={(e) => set("hotel_query", e.target.value)} />
+        <Field label={t("One hotel only (optional)")} hint={t("Type part of its name to follow that hotel's price instead of the cheapest.")}>
+          <input className="input" placeholder={t("e.g. Centara")} value={f.hotel_query} onChange={(e) => set("hotel_query", e.target.value)} />
         </Field>
-        <Field label="Part of a trip">
+        <Field label={t("Part of a trip")}>
           <select className="input" value={f.trip_watch_id} onChange={(e) => set("trip_watch_id", e.target.value)}>
-            <option value="">Not linked to a flight</option>
+            <option value="">{t("Not linked to a flight")}</option>
             {watches.map((w) => (
               <option key={w.id} value={w.id}>
                 {w.name ? `${w.name} · ` : ""}
@@ -213,12 +214,12 @@ export function HotelForm({
           <div className="rounded-xl bg-slate-50 p-3 text-sm dark:bg-slate-950">
             <label className="flex items-center gap-3 font-medium">
               <input type="checkbox" checked={f.follow_flight} onChange={(e) => set("follow_flight", e.target.checked)} />
-              Match the dates to my flight
+              {t("Match the dates to my flight")}
             </label>
             {f.follow_flight && (
               <div className="mt-2 space-y-1">
                 {!flight ? (
-                  <p className="hint">The dates follow the flight once the route has a price. Until then, pick dates above.</p>
+                  <p className="hint">{t("The dates follow the flight once the route has a price. Until then, pick dates above.")}</p>
                 ) : fromFlight ? (
                   <>
                     {fromFlight.notes.map((n, i) => (
@@ -226,9 +227,9 @@ export function HotelForm({
                     ))}
                     <p className="hint">
                       {flight.booked
-                        ? "From the flight you booked."
-                        : "From the cheapest fare right now, so the dates move if a cheaper fare is on other days. Mark the flight as booked to fix them."}{" "}
-                      Check-in, check-out and airport times are in Settings.
+                        ? t("From the flight you booked.")
+                        : t("From the cheapest fare right now, so the dates move if a cheaper fare is on other days. Mark the flight as booked to fix them.")}{" "}
+                      {t("Check-in, check-out and airport times are in Settings.")}
                     </p>
                   </>
                 ) : null}
@@ -237,15 +238,18 @@ export function HotelForm({
           </div>
         )}
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Name (optional)">
-            <input className="input" placeholder="e.g. Tokyo sakura" value={f.name} onChange={(e) => set("name", e.target.value)} />
+          <Field label={t("Name (optional)")}>
+            <input className="input" placeholder={t("e.g. Tokyo sakura")} value={f.name} onChange={(e) => set("name", e.target.value)} />
           </Field>
-          <Field label="Check prices">
+          <Field label={t("Check prices")}>
             <select className="input" value={f.check_interval_hours} onChange={(e) => set("check_interval_hours", e.target.value)}>
-              <option value="">My default{prefs ? ` (${prefs.check_interval_hours} h)` : ""}</option>
-              <option value="6">Every 6 hours</option>
-              <option value="12">Every 12 hours</option>
-              <option value="24">Daily</option>
+              <option value="">
+                {t("My default")}
+                {prefs ? ` ${t("(every {n} h)", { n: prefs.check_interval_hours })}` : ""}
+              </option>
+              <option value="6">{t("Every 6 hours")}</option>
+              <option value="12">{t("Every 12 hours")}</option>
+              <option value="24">{t("Daily")}</option>
             </select>
           </Field>
         </div>
@@ -253,10 +257,10 @@ export function HotelForm({
       <ErrorBox error={error} />
       <div className="grid grid-cols-2 gap-2">
         <button className="btn-ghost" onClick={onCancel} disabled={busy}>
-          Cancel
+          {t("Cancel")}
         </button>
         <button className="btn-primary" onClick={save} disabled={busy}>
-          {busy ? "Saving…" : hotel ? "Save" : "Start watching"}
+          {busy ? t("Saving…") : hotel ? t("Save") : t("Start watching")}
         </button>
       </div>
     </div>

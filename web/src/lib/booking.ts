@@ -1,3 +1,4 @@
+import { getLang, t, type Lang } from "./i18n";
 /** Booking links for a hotel, official sites and prices you checked yourself. */
 
 export interface BookingSite {
@@ -60,14 +61,40 @@ export function fillTemplate(template: string, s: StaySearch): string {
   return template.replace(/\{(\w+)\}/g, (all, k: string) => (k in values ? encodeURIComponent(values[k]) : all));
 }
 
-export function bookingLinks(sites: BookingSite[] | null | undefined, s: StaySearch): { name: string; url: string }[] {
+export function bookingLinks(sites: BookingSite[] | null | undefined, s: StaySearch, lang: Lang = getLang()): { name: string; url: string }[] {
   const list = Array.isArray(sites) && sites.length ? sites : DEFAULT_SITES;
-  return list.filter((x) => x.on && x.name && /^https?:\/\//i.test(x.url)).map((x) => ({ name: x.name, url: fillTemplate(x.url, s) }));
+  return list
+    .filter((x) => x.on && x.name && /^https?:\/\//i.test(x.url))
+    .map((x) => ({ name: x.name, url: withSiteLanguage(fillTemplate(x.url, s), lang) }));
+}
+
+/** Open the big booking sites in Chinese when the app is in Chinese, so hotel
+ * names and addresses show in Chinese too. Other links are left alone. On the
+ * booking sites a language already in your link template wins. */
+export function withSiteLanguage(url: string, lang: Lang): string {
+  if (lang === "en") return url;
+  const hans = lang === "zh-Hans";
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return url;
+  }
+  const host = u.hostname.replace(/^www\./, "");
+  const set = (k: string, v: string) => !u.searchParams.has(k) && u.searchParams.set(k, v);
+  if (host === "agoda.com") set("locale", hans ? "zh-cn" : "zh-tw");
+  else if (host === "booking.com") set("lang", hans ? "zh-cn" : "zh-tw");
+  else if (host === "trip.com") set("locale", hans ? "zh-CN" : "zh-TW");
+  // Google links from the collector say hl=en: the chosen language replaces it.
+  else if (/(^|\.)google\.[a-z.]+$/.test(host)) u.searchParams.set("hl", hans ? "zh-CN" : "zh-TW");
+  else return url;
+  return u.toString();
 }
 
 /** A web search for the hotel's own website. */
 export function officialSiteSearch(hotel: string, city: string): string {
-  return `https://www.google.com/search?q=${encodeURIComponent(`"${hotel}" ${city} official website booking`)}`;
+  const words = t("official website booking");
+  return withSiteLanguage(`https://www.google.com/search?q=${encodeURIComponent(`"${hotel}" ${city} ${words}`)}`, getLang());
 }
 
 /** Key that matches one hotel however Google or you spell its spacing and case. */
@@ -100,11 +127,10 @@ export function compareQuote(
 ): string | null {
   if (quote.total_myr === null || !google || google.total_myr === null) return null;
   const diff = Math.round(google.total_myr - quote.total_myr);
-  const other = google.seller ? `Google's cheapest (${google.seller})` : "Google's cheapest";
-  if (Math.abs(diff) < 1) return `Same price as ${other}.`;
-  return diff > 0
-    ? `${quote.seller} is RM${diff.toLocaleString("en-MY")} cheaper than ${other}.`
-    : `${quote.seller} is RM${(-diff).toLocaleString("en-MY")} dearer than ${other}.`;
+  const other = google.seller ? t("Google's cheapest ({seller})", { seller: google.seller }) : t("Google's cheapest");
+  if (Math.abs(diff) < 1) return t("Same price as {other}.", { other });
+  const vars = { seller: quote.seller, other, diff: `RM${Math.abs(diff).toLocaleString("en-MY")}` };
+  return diff > 0 ? t("{seller} is {diff} cheaper than {other}.", vars) : t("{seller} is {diff} dearer than {other}.", vars);
 }
 
 export const CURRENCIES = ["MYR", "TWD", "JPY", "KRW", "THB", "SGD", "IDR", "VND", "PHP", "HKD", "CNY", "USD", "EUR", "GBP", "AUD", "INR"];

@@ -1,3 +1,6 @@
+import { withSiteLanguage } from "./booking";
+import { getLang, t, tk, type Lang } from "./i18n";
+
 /** Day-by-day planner: places near the hotel from OpenStreetMap, grouped into days.
  *
  * Everything here is free and needs no account: Nominatim finds the hotel or
@@ -11,6 +14,8 @@ export interface Place {
   id: string; // "node/123"
   name: string;
   local_name?: string | null;
+  /** Chinese name (OpenStreetMap name:zh tags or Chinese Wikipedia), either script. */
+  name_zh?: string | null;
   kind: string;
   lat: number;
   lon: number;
@@ -24,6 +29,8 @@ export interface Place {
 export interface PlanItem {
   id: string;
   name: string;
+  local_name?: string | null;
+  name_zh?: string | null;
   kind?: string;
   lat?: number | null;
   lon?: number | null;
@@ -44,17 +51,17 @@ export interface Point {
 /** What each choice in Settings looks for on the map. */
 export const KINDS: Record<string, { label: string; filters: string[] }> = {
   sights: {
-    label: "Sights and landmarks",
+    label: tk("Sights and landmarks"),
     filters: ['["tourism"="attraction"]', '["historic"~"^(monument|castle|ruins|archaeological_site|city_gate|fort|palace)$"]'],
   },
-  museums: { label: "Museums and galleries", filters: ['["tourism"~"^(museum|gallery)$"]'] },
-  viewpoints: { label: "Viewpoints", filters: ['["tourism"="viewpoint"]'] },
-  parks: { label: "Parks and gardens", filters: ['["leisure"~"^(park|garden)$"]["wikidata"]'] },
-  markets: { label: "Markets and night markets", filters: ['["amenity"="marketplace"]'] },
-  temples: { label: "Temples, shrines and churches", filters: ['["amenity"="place_of_worship"]["wikidata"]'] },
-  nature: { label: "Nature (beaches, waterfalls, peaks)", filters: ['["natural"~"^(beach|waterfall|peak|hot_spring)$"]["name"]'] },
-  family: { label: "Zoos, aquariums, theme parks", filters: ['["tourism"~"^(zoo|aquarium|theme_park)$"]'] },
-  shopping: { label: "Malls and shopping streets", filters: ['["shop"="mall"]["wikidata"]'] },
+  museums: { label: tk("Museums and galleries"), filters: ['["tourism"~"^(museum|gallery)$"]'] },
+  viewpoints: { label: tk("Viewpoints"), filters: ['["tourism"="viewpoint"]'] },
+  parks: { label: tk("Parks and gardens"), filters: ['["leisure"~"^(park|garden)$"]["wikidata"]'] },
+  markets: { label: tk("Markets and night markets"), filters: ['["amenity"="marketplace"]'] },
+  temples: { label: tk("Temples, shrines and churches"), filters: ['["amenity"="place_of_worship"]["wikidata"]'] },
+  nature: { label: tk("Nature (beaches, waterfalls, peaks)"), filters: ['["natural"~"^(beach|waterfall|peak|hot_spring)$"]["name"]'] },
+  family: { label: tk("Zoos, aquariums, theme parks"), filters: ['["tourism"~"^(zoo|aquarium|theme_park)$"]'] },
+  shopping: { label: tk("Malls and shopping streets"), filters: ['["shop"="mall"]["wikidata"]'] },
 };
 
 export function distanceKm(a: Point, b: Point): number {
@@ -82,6 +89,15 @@ function kindOf(t: Record<string, string>): string {
   if (t.natural) return "nature";
   if (t.shop === "mall") return "shopping";
   return "sights";
+}
+
+/** The Chinese name in OpenStreetMap tags, the script you chose first. */
+export function zhTag(t: Record<string, string>, lang: Lang = getLang()): string | null {
+  const hans = ["name:zh-Hans", "name:zh-CN", "name:zh-SG", "name:zh-MY"];
+  const hant = ["name:zh-Hant", "name:zh-TW", "name:zh-HK"];
+  const order = lang === "zh-Hant" ? [...hant, "name:zh", ...hans] : [...hans, "name:zh", ...hant];
+  for (const k of order) if (t[k]) return t[k];
+  return null;
 }
 
 /** Places from an Overpass answer, best known first. Places without a name or position are dropped. */
@@ -124,6 +140,7 @@ export function parseOverpass(json: unknown, base: Point): Place[] {
       id: `${e.type}/${e.id}`,
       name,
       local_name: local && local !== name ? local : null,
+      name_zh: zhTag(t),
       kind,
       lat,
       lon,
@@ -208,7 +225,10 @@ export function arrangeDays(base: Point, places: Place[], dates: string[], perDa
 }
 
 export function toItem(p: Place): PlanItem {
-  return { id: p.id, name: p.name, kind: p.kind, lat: p.lat, lon: p.lon };
+  const item: PlanItem = { id: p.id, name: p.name, kind: p.kind, lat: p.lat, lon: p.lon };
+  if (p.name_zh) item.name_zh = p.name_zh;
+  if (p.local_name) item.local_name = p.local_name;
+  return item;
 }
 
 /** A Google Maps route for one day: hotel, the stops in order, back to the hotel. */
@@ -222,12 +242,12 @@ export function dayRouteUrl(base: Point | null, items: PlanItem[], mode: "transi
   const waypoints = (base ? stops : stops.slice(0, -1)).slice(0, 9).map(ll).join("|");
   const q = new URLSearchParams({ api: "1", origin, destination, travelmode: mode });
   if (waypoints) q.set("waypoints", waypoints);
-  return `https://www.google.com/maps/dir/?${q.toString()}`;
+  return withSiteLanguage(`https://www.google.com/maps/dir/?${q.toString()}`, getLang());
 }
 
 export function placeUrl(p: { name: string; lat?: number | null; lon?: number | null }): string {
   const q = p.lat !== null && p.lat !== undefined ? `${p.lat},${p.lon}` : p.name;
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
+  return withSiteLanguage(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`, getLang());
 }
 
 /** Coordinates from a pasted Google Maps / OpenStreetMap link, or "lat, lon". */
@@ -252,7 +272,7 @@ export function pointFromText(text: string): Point | null {
 export async function geocode(q: string, fetcher: typeof fetch = fetch): Promise<(Point & { label: string }) | null> {
   const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=en&q=${encodeURIComponent(q)}`;
   const r = await fetcher(url, { headers: { Accept: "application/json" } });
-  if (!r.ok) throw new Error(`Map search answered ${r.status}`);
+  if (!r.ok) throw new Error(t("Map search answered {status}", { status: r.status }));
   const j = (await r.json()) as { lat: string; lon: string; display_name: string }[];
   if (!j.length) return null;
   return { lat: Number(j[0].lat), lon: Number(j[0].lon), label: j[0].display_name };
@@ -283,7 +303,7 @@ async function overpassPlaces(base: Point, radiusKm: number, kinds: string[], fe
       last = (e as Error).message;
     }
   }
-  throw new Error(last || "OpenStreetMap didn't answer");
+  throw new Error(last || t("OpenStreetMap didn't answer"));
 }
 
 /** What a Wikipedia description says a place is. Null for things that aren't
@@ -311,7 +331,13 @@ export function parseWikipedia(json: unknown, base: Point, kinds: string[]): Pla
   const pages = Object.values(
     ((json as { query?: { pages?: Record<string, unknown> } })?.query?.pages ?? {}) as Record<
       string,
-      { pageid: number; title: string; description?: string; coordinates?: { lat: number; lon: number }[] }
+      {
+        pageid: number;
+        title: string;
+        description?: string;
+        coordinates?: { lat: number; lon: number }[];
+        langlinks?: { lang: string; "*"?: string; title?: string }[];
+      }
     >,
   );
   const out: Place[] = [];
@@ -320,9 +346,12 @@ export function parseWikipedia(json: unknown, base: Point, kinds: string[]): Pla
     const kind = kindFromDescription(p.description);
     if (!c || !kind || !kinds.includes(kind)) continue;
     const dist = distanceKm(base, c);
+    const zh = p.langlinks?.find((l) => l.lang === "zh");
+    const zhTitle = zh ? (zh["*"] ?? zh.title ?? "").replace(/\s*[（(][^）)]*[）)]$/, "") : "";
     out.push({
       id: `wiki/${p.pageid}`,
       name: p.title.replace(/ \([^)]*\)$/, ""),
+      name_zh: zhTitle || null,
       kind,
       lat: c.lat,
       lon: c.lon,
@@ -343,11 +372,14 @@ async function wikipediaPlaces(base: Point, radiusKm: number, kinds: string[], f
     ggscoord: `${base.lat.toFixed(6)}|${base.lon.toFixed(6)}`,
     ggsradius: String(Math.min(10000, Math.round(radiusKm * 1000))),
     ggslimit: "500",
-    prop: "description|coordinates",
+    prop: "description|coordinates|langlinks",
     colimit: "max",
+    // Chinese titles, so places show their Chinese names when the app is in Chinese.
+    lllang: "zh",
+    lllimit: "max",
   });
   const r = await fetcher(`https://en.wikipedia.org/w/api.php?${q.toString()}`);
-  if (!r.ok) throw new Error(`Wikipedia answered ${r.status}`);
+  if (!r.ok) throw new Error(t("Wikipedia answered {status}", { status: r.status }));
   return parseWikipedia(await r.json(), base, kinds);
 }
 
@@ -370,6 +402,7 @@ export function mergePlaces(a: Place[], b: Place[]): Place[] {
     out[i] = {
       ...hi,
       local_name: hi.local_name ?? lo.local_name,
+      name_zh: hi.name_zh ?? lo.name_zh,
       hours: hi.hours ?? lo.hours,
       website: hi.website ?? lo.website,
       wiki: hi.wiki ?? lo.wiki,
@@ -385,7 +418,7 @@ export async function findPlaces(base: Point, radiusKm: number, kinds: string[],
     overpassPlaces(base, radiusKm, kinds, fetcher),
   ]);
   if (wiki.status === "rejected" && osm.status === "rejected")
-    throw new Error(`Couldn't load places (${(osm.reason as Error).message}). Try again in a minute.`);
+    throw new Error(t("Couldn't load places ({error}). Try again in a minute.", { error: (osm.reason as Error).message }));
   const merged = mergePlaces(wiki.status === "fulfilled" ? wiki.value : [], osm.status === "fulfilled" ? osm.value : []);
   return merged.slice(0, 80);
 }
@@ -396,8 +429,16 @@ export interface Guide {
   url: string;
 }
 
-/** The opening of the city's Wikivoyage page. */
-export async function cityGuide(city: string, fetcher: typeof fetch = fetch): Promise<Guide | null> {
+/** The opening of the city's Wikivoyage page; the Chinese Wikivoyage page when the app is in Chinese and one exists. */
+export async function cityGuide(city: string, fetcher: typeof fetch = fetch, lang: Lang = getLang()): Promise<Guide | null> {
+  if (lang !== "en") {
+    const zh = await chineseGuide(city, fetcher).catch(() => null);
+    if (zh) return zh;
+  }
+  return wikivoyageIntro("en", city, fetcher);
+}
+
+async function wikivoyageIntro(wiki: "en" | "zh", title: string, fetcher: typeof fetch): Promise<Guide | null> {
   const q = new URLSearchParams({
     action: "query",
     format: "json",
@@ -406,16 +447,28 @@ export async function cityGuide(city: string, fetcher: typeof fetch = fetch): Pr
     exintro: "1",
     explaintext: "1",
     redirects: "1",
-    titles: city,
+    titles: title,
   });
-  const r = await fetcher(`https://en.wikivoyage.org/w/api.php?${q.toString()}`);
+  const r = await fetcher(`https://${wiki}.wikivoyage.org/w/api.php?${q.toString()}`);
   if (!r.ok) return null;
   const j = (await r.json()) as { query?: { pages?: Record<string, { title: string; extract?: string; missing?: string }> } };
   const page = Object.values(j.query?.pages ?? {})[0];
   if (!page || page.missing !== undefined || !page.extract) return null;
   return {
     title: page.title,
-    extract: page.extract.trim().slice(0, 900),
-    url: `https://en.wikivoyage.org/wiki/${encodeURIComponent(page.title.replace(/ /g, "_"))}`,
+    extract: page.extract.trim().slice(0, wiki === "zh" ? 500 : 900),
+    url: `https://${wiki}.wikivoyage.org/wiki/${encodeURIComponent(page.title.replace(/ /g, "_"))}`,
   };
+}
+
+/** The Chinese Wikivoyage page: by the Chinese name typed, or through the English page's link. */
+async function chineseGuide(city: string, fetcher: typeof fetch): Promise<Guide | null> {
+  if (/[\u3400-\u9fff]/.test(city)) return wikivoyageIntro("zh", city, fetcher);
+  const q = new URLSearchParams({ action: "query", format: "json", origin: "*", prop: "langlinks", lllang: "zh", redirects: "1", titles: city });
+  const r = await fetcher(`https://en.wikivoyage.org/w/api.php?${q.toString()}`);
+  if (!r.ok) return null;
+  const j = (await r.json()) as { query?: { pages?: Record<string, { langlinks?: { "*"?: string; title?: string }[] }> } };
+  const link = Object.values(j.query?.pages ?? {})[0]?.langlinks?.[0];
+  const title = link?.["*"] ?? link?.title;
+  return title ? wikivoyageIntro("zh", title, fetcher) : null;
 }

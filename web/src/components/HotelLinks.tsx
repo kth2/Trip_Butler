@@ -1,3 +1,4 @@
+import { t } from "../lib/i18n";
 import { useState } from "react";
 import { bookingLinks, cleanUrl, nameKey, officialSiteSearch, type StaySearch } from "../lib/booking";
 import { must, supabase } from "../lib/supabase";
@@ -61,7 +62,7 @@ export function HotelLinks({
   const saveUrl = () => {
     if (!url.trim()) return save({ official_url: null });
     const clean = cleanUrl(url);
-    if (!clean) return setError("That doesn't look like a web address.");
+    if (!clean) return setError(t("That doesn't look like a web address."));
     return save({ official_url: clean });
   };
 
@@ -77,18 +78,18 @@ export function HotelLinks({
       {hotel && (
         <div className="rounded-xl bg-slate-50 p-3 text-sm dark:bg-slate-950">
           <div className="flex items-center justify-between gap-2">
-            <span className="font-medium">Official website</span>
+            <span className="font-medium">{t("Official website")}</span>
             <button
               className={`chip py-1 text-xs ${profile?.shortlisted ? "bg-amber-100 text-amber-900 ring-amber-200 dark:bg-amber-950 dark:text-amber-200 dark:ring-amber-900" : "ring-slate-200 dark:ring-slate-700"}`}
               disabled={busy}
               onClick={() => save({ shortlisted: !profile?.shortlisted })}
             >
-              {profile?.shortlisted ? "★ Shortlisted" : "☆ Shortlist"}
+              {profile?.shortlisted ? `★ ${t("Shortlisted")}` : `☆ ${t("Shortlist")}`}
             </button>
           </div>
           {officialFromGoogle?.url && (
             <a className="mt-1 block underline" href={officialFromGoogle.url} target="_blank" rel="noreferrer">
-              The hotel sells it on Google for {officialFromGoogle.price} ↗
+              {t("The hotel sells it on Google for {price}", { price: officialFromGoogle.price })} ↗
             </a>
           )}
           {editing ? (
@@ -96,12 +97,12 @@ export function HotelLinks({
               <input
                 className="input"
                 inputMode="url"
-                placeholder="Paste the hotel's booking page"
+                placeholder={t("Paste the hotel's booking page")}
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
               />
               <button className="btn-primary px-4" onClick={saveUrl} disabled={busy}>
-                Save
+                {t("Save")}
               </button>
             </div>
           ) : profile?.official_url ? (
@@ -110,20 +111,20 @@ export function HotelLinks({
                 {profile.official_url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")} ↗
               </a>
               <button className="hint shrink-0 underline" onClick={() => { setUrl(profile?.official_url ?? ""); setEditing(true); }}>
-                Change
+                {t("Change")}
               </button>
             </div>
           ) : (
             <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
               <a className="underline" href={officialSiteSearch(hotel, stay.city)} target="_blank" rel="noreferrer">
-                Find official site ↗
+                {t("Find official site ↗")}
               </a>
               <button className="underline" onClick={() => { setUrl(profile?.official_url ?? ""); setEditing(true); }}>
-                Save its link
+                {t("Save its link")}
               </button>
             </div>
           )}
-          <p className="hint mt-1">Hotels often have their best rate or free cancellation on their own site. Add the price you see there below to compare.</p>
+          <p className="hint mt-1">{t("Hotels often have their best rate or free cancellation on their own site. Add the price you see there below to compare.")}</p>
         </div>
       )}
       <ErrorBox error={error} />

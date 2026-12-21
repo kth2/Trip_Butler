@@ -163,8 +163,15 @@ def test_zh_names_pick_script_and_matching_city():
     assert got["TPE"]["city_zh_hant"] == "臺北"
 
     rows = parse_airports(CSV, ["MY"])
-    answers = iter([airports, cities])
-    assert add_zh_names(rows, fetch=lambda q: next(answers)) == 1
+    asked = []
+
+    def fetch(q):
+        asked.append(q)
+        return cities if "P931" in q else airports
+
+    assert add_zh_names(rows, fetch=fetch, pause=lambda: None) == 1
+    # One small query per batch of codes, naming only the airports being synced.
+    assert len(asked) == 2 and '"KUL" "PEN"' in asked[0] and "VALUES" in asked[1]
     assert rows[0]["name_zh_hans"] == "吉隆坡国际机场" and rows[1]["name_zh_hans"] is None
 
 
@@ -176,5 +183,22 @@ def test_zh_names_failure_leaves_rows_alone():
     def boom(q):
         raise httpx.ConnectError("no route")
 
-    assert add_zh_names(rows, fetch=boom) == 0
+    assert add_zh_names(rows, fetch=boom, pause=lambda: None) == 0
     assert "name_zh_hans" not in rows[0]
+
+
+def test_zh_queries_batch_and_retry():
+    from butler_collector.airports import add_zh_names, zh_queries
+
+    assert len(zh_queries([f"A{i:02d}" for i in range(70)], batch=30)) == 3
+    rows = parse_airports(CSV, ["MY"])
+    calls = {"n": 0}
+
+    def flaky(q):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise httpx.ReadTimeout("slow")
+        return []
+
+    assert add_zh_names(rows, fetch=flaky, pause=lambda: None) == 0
+    assert calls["n"] == 3 and rows[0]["name_zh_hans"] is None

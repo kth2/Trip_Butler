@@ -12,6 +12,7 @@ import csv
 import io
 import logging
 import os
+import time
 from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
@@ -91,24 +92,41 @@ HANS = ("zh-hans", "zh-cn", "zh-my", "zh-sg", "zh")
 HANT = ("zh-hant", "zh-tw", "zh-hk", "zh-mo", "zh")
 _LANG_FILTER = ", ".join(f'"{x}"' for x in ZH_LANGS)
 
-AIRPORT_ZH_QUERY = f"""
+# One query per batch of codes: asking for every airport at once runs past
+# Wikidata's 60-second limit and fails with a 500.
+BATCH = 300
+
+AIRPORT_ZH_QUERY = """
 SELECT ?iata ?lang ?label WHERE {{
+  VALUES ?iata {{ {codes} }}
   ?a wdt:P238 ?iata .
   FILTER NOT EXISTS {{ ?a wdt:P576 ?closed }}
   ?a rdfs:label ?label .
   BIND(LANG(?label) AS ?lang)
-  FILTER(?lang IN ({_LANG_FILTER}))
+  FILTER(?lang IN ({langs}))
 }}"""
 
-CITY_ZH_QUERY = f"""
+CITY_ZH_QUERY = """
 SELECT ?iata ?city ?en ?lang ?label WHERE {{
+  VALUES ?iata {{ {codes} }}
   ?a wdt:P238 ?iata ; wdt:P931 ?city .
   FILTER NOT EXISTS {{ ?a wdt:P576 ?closed }}
   OPTIONAL {{ ?city rdfs:label ?en . FILTER(LANG(?en) = "en") }}
   ?city rdfs:label ?label .
   BIND(LANG(?label) AS ?lang)
-  FILTER(?lang IN ({_LANG_FILTER}))
+  FILTER(?lang IN ({langs}))
 }}"""
+
+
+def zh_queries(codes: list[str], batch: int = BATCH) -> list[tuple[str, str]]:
+    """(airport query, city query) for each batch of IATA codes."""
+    clean = sorted({c for c in codes if len(c) == 3 and c.isalnum()})
+    out = []
+    for i in range(0, len(clean), batch):
+        values = " ".join(f'"{c}"' for c in clean[i : i + batch])
+        out.append((AIRPORT_ZH_QUERY.format(codes=values, langs=_LANG_FILTER),
+                    CITY_ZH_QUERY.format(codes=values, langs=_LANG_FILTER)))
+    return out
 
 
 def _val(b: dict[str, Any], key: str) -> str:
@@ -173,13 +191,26 @@ def _sparql(query: str, fetch: Callable[[str], Any] | None = None) -> list[dict[
     return resp.json()["results"]["bindings"]
 
 
-def add_zh_names(rows: list[dict[str, Any]], fetch: Callable[[str], Any] | None = None) -> int:
+def add_zh_names(rows: list[dict[str, Any]], fetch: Callable[[str], Any] | None = None,
+                 pause: Callable[[], None] | None = None) -> int:
     """Add Chinese names to airport rows in place. Returns how many got one.
     If Wikidata can't be reached the rows are left alone, so names saved by an
-    earlier sync are kept (the upsert only touches columns it sends)."""
+    earlier sync are kept (the upsert only touches columns it sends). A batch
+    that fails is tried once more; if it still fails, the whole step is skipped
+    for the same reason."""
+    airports: list[dict[str, Any]] = []
+    cities: list[dict[str, Any]] = []
+    wait = pause or (lambda: time.sleep(1))
     try:
-        airports = _sparql(AIRPORT_ZH_QUERY, fetch)
-        cities = _sparql(CITY_ZH_QUERY, fetch)
+        for i, (aq, cq) in enumerate(zh_queries([r["iata_code"] for r in rows])):
+            if i:
+                wait()
+            for q, into in ((aq, airports), (cq, cities)):
+                try:
+                    into.extend(_sparql(q, fetch))
+                except Exception:  # noqa: BLE001 - one retry after a pause
+                    wait()
+                    into.extend(_sparql(q, fetch))
     except Exception as e:  # noqa: BLE001 - Chinese names are a nice-to-have
         log.warning("Chinese airport names skipped: %s: %s", type(e).__name__, e)
         return 0

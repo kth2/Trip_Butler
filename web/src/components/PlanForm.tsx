@@ -1,3 +1,4 @@
+import { t, tn } from "../lib/i18n";
 import { useEffect, useState } from "react";
 import { nameKey } from "../lib/booking";
 import { arrangeDays, cityGuide, datesBetween, findPlaces, geocode, KINDS, pointFromText, type Point } from "../lib/planner";
@@ -40,21 +41,25 @@ export async function buildPlan(
   let baseName = f.base_name;
   let note: string | null = null;
   if (!base && baseName) {
-    progress(`Finding ${baseName} on the map…`);
+    progress(t("Finding {place} on the map…", { place: baseName }));
     const g = await geocode(`${baseName}, ${f.city}`).catch(() => null);
     if (g) base = g;
-    else note = `Couldn't find "${baseName}" on the map, so days start from the centre of ${f.city}. Edit the plan and paste a Google Maps link of the hotel to fix this.`;
+    else
+      note = t(
+        "Couldn't find \"{place}\" on the map, so days start from the centre of {city}. Edit the plan and paste a Google Maps link of the hotel to fix this.",
+        { place: baseName, city: f.city },
+      );
   }
   if (!base) {
-    progress(`Finding ${f.city} on the map…`);
+    progress(t("Finding {place} on the map…", { place: f.city }));
     const g = await geocode(f.city);
-    if (!g) throw new Error(`Couldn't find "${f.city}" on the map. Try the city's English name.`);
+    if (!g) throw new Error(t("Couldn't find \"{city}\" on the map. Try the city's English name.", { city: f.city }));
     base = g;
-    if (!baseName || note) baseName = `${f.city} centre`;
+    if (!baseName || note) baseName = t("{city} centre", { city: f.city });
   }
-  progress("Looking for places to visit nearby…");
+  progress(t("Looking for places to visit nearby…"));
   const places = await findPlaces(base, radiusKm, kinds);
-  progress("Getting a short guide…");
+  progress(t("Getting a short guide…"));
   const guide = await cityGuide(f.city).catch(() => null);
   const dates = datesBetween(f.start_date, f.end_date);
   return {
@@ -177,13 +182,13 @@ export function PlanForm({
 
   const save = async () => {
     setError(null);
-    if (f.city.trim().length < 2) return setError("Type the city or area.");
-    if (!f.start_date || !f.end_date || f.end_date < f.start_date) return setError("Pick the first and last day, last on or after first.");
-    if (datesBetween(f.start_date, f.end_date).length > 31) return setError("Plans can be up to 31 days.");
-    if (!kinds.length) return setError("Pick at least one kind of place.");
+    if (f.city.trim().length < 2) return setError(t("Type the city or area."));
+    if (!f.start_date || !f.end_date || f.end_date < f.start_date) return setError(t("Pick the first and last day, last on or after first."));
+    if (datesBetween(f.start_date, f.end_date).length > 31) return setError(t("Plans can be up to 31 days."));
+    if (!kinds.length) return setError(t("Pick at least one kind of place."));
     const typed = f.base === OTHER ? f.other.trim() : "";
     const point = typed ? pointFromText(typed) : null;
-    const baseName = f.base === CENTRE ? null : f.base === OTHER ? (point ? "Your hotel" : typed || null) : f.base;
+    const baseName = f.base === CENTRE ? null : f.base === OTHER ? (point ? t("Your hotel") : typed || null) : f.base;
     const profile = baseName ? profiles.find((p) => p.name_key === nameKey(baseName)) : undefined;
     const basePoint = point ?? (profile?.lat !== null && profile?.lat !== undefined && profile.lon !== null ? { lat: profile.lat, lon: profile.lon } : null);
     const row = {
@@ -208,8 +213,8 @@ export function PlanForm({
       JSON.stringify(plan.kinds ?? null) === JSON.stringify(row.kinds) &&
       f.base !== OTHER &&
       (f.base === CENTRE ? !plan.base_name || plan.base_name.endsWith(" centre") : plan.base_name === f.base);
-    if (plan && !unchanged && !confirm("This finds places again and rearranges the days. Changes you made to the days are replaced. Go ahead?")) return;
-    setBusy("Saving…");
+    if (plan && !unchanged && !confirm(t("This finds places again and rearranges the days. Changes you made to the days are replaced. Go ahead?"))) return;
+    setBusy(t("Saving…"));
     try {
       if (plan && unchanged) {
         must(await supabase().from("trip_plans").update(row).eq("id", plan.id));
@@ -227,10 +232,10 @@ export function PlanForm({
       );
       const { note, ...fields } = built;
       // Remember where the hotel is, so the next plan doesn't look it up again.
-      if (baseName && baseName !== "Your hotel" && !note && fields.base_lat !== undefined && !profile?.lat) {
+      if (baseName && baseName !== t("Your hotel") && !note && fields.base_lat !== undefined && !profile?.lat) {
         await saveProfile(baseName, row.city, { lat: fields.base_lat, lon: fields.base_lon }).catch(() => undefined);
       }
-      setBusy("Saving…");
+      setBusy(t("Saving…"));
       let id = plan?.id;
       if (plan) must(await supabase().from("trip_plans").update({ ...row, ...fields }).eq("id", plan.id));
       else id = (must(await supabase().from("trip_plans").insert({ ...row, ...fields }).select("id").single()) as { id: string }).id;
@@ -243,46 +248,48 @@ export function PlanForm({
 
   return (
     <div className="space-y-3">
-      <Section title={plan ? "Edit plan" : "Plan the days"} note="Places come from OpenStreetMap around your hotel, grouped into days by area. You can change everything after.">
-        <Field label="City or area">
-          <input className="input" placeholder="e.g. Taichung" value={f.city} onChange={(e) => set("city", e.target.value)} />
+      <Section title={plan ? t("Edit plan") : t("Plan the days")} note={t("Places come from OpenStreetMap around your hotel, grouped into days by area. You can change everything after.")}>
+        <Field label={t("City or area")}>
+          <input className="input" placeholder={t("e.g. Taichung")} value={f.city} onChange={(e) => set("city", e.target.value)} />
         </Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="First day">
+          <Field label={t("First day")}>
             <input className="input" type="date" value={f.start_date} onChange={(e) => set("start_date", e.target.value)} />
           </Field>
           <Field
-            label="Last day"
-            hint={f.start_date && f.end_date && f.end_date >= f.start_date ? `${datesBetween(f.start_date, f.end_date).length} days` : undefined}
+            label={t("Last day")}
+            hint={f.start_date && f.end_date && f.end_date >= f.start_date ? tn(datesBetween(f.start_date, f.end_date).length, "{n} day", "{n} days") : undefined}
           >
             <input className="input" type="date" value={f.end_date} onChange={(e) => set("end_date", e.target.value)} />
           </Field>
         </div>
         {flight && (
           <p className="hint -mt-2">
-            Arrival and departure days only get the hours left after landing and before leaving for the airport ({flight.booked ? "your booked flight" : "the cheapest fare now"}).
+            {flight.booked
+              ? t("Arrival and departure days only get the hours left after landing and before leaving for the airport (your booked flight).")
+              : t("Arrival and departure days only get the hours left after landing and before leaving for the airport (the cheapest fare now).")}
           </p>
         )}
-        <Field label="Start each day from" hint="Your hotel, so the nearest places come first.">
+        <Field label={t("Start each day from")} hint={t("Your hotel, so the nearest places come first.")}>
           <select className="input" value={f.base} onChange={(e) => set("base", e.target.value)}>
-            <option value={CENTRE}>The city centre</option>
+            <option value={CENTRE}>{t("The city centre")}</option>
             {options.map((o) => (
               <option key={o} value={o}>
                 {o}
               </option>
             ))}
-            <option value={OTHER}>Another hotel or a map link…</option>
+            <option value={OTHER}>{t("Another hotel or a map link…")}</option>
           </select>
         </Field>
         {f.base === OTHER && (
-          <Field label="Hotel name or Google Maps link" hint="A pasted map link is the most exact.">
-            <input className="input" placeholder="e.g. Star Hostel Taichung Parklane" value={f.other} onChange={(e) => set("other", e.target.value)} />
+          <Field label={t("Hotel name or Google Maps link")} hint={t("A pasted map link is the most exact.")}>
+            <input className="input" placeholder={t("e.g. Star Hostel Taichung Parklane")} value={f.other} onChange={(e) => set("other", e.target.value)} />
           </Field>
         )}
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Places a day" hint="Arrival and departure days get half.">
+          <Field label={t("Places a day")} hint={t("Arrival and departure days get half.")}>
             <select className="input" value={f.stops_per_day} onChange={(e) => set("stops_per_day", e.target.value)}>
-              <option value="">My default ({prefs?.plan_stops_per_day ?? 4})</option>
+              <option value="">{t("My default ({n})", { n: prefs?.plan_stops_per_day ?? 4 })}</option>
               {[2, 3, 4, 5, 6, 8].map((n) => (
                 <option key={n} value={n}>
                   {n}
@@ -290,9 +297,9 @@ export function PlanForm({
               ))}
             </select>
           </Field>
-          <Field label="How far to look">
+          <Field label={t("How far to look")}>
             <select className="input" value={f.radius_km} onChange={(e) => set("radius_km", e.target.value)}>
-              <option value="">My default ({prefs?.plan_radius_km ?? 8} km)</option>
+              <option value="">{t("My default ({n})", { n: `${prefs?.plan_radius_km ?? 8} km` })}</option>
               {[3, 5, 8, 12, 20, 35].map((n) => (
                 <option key={n} value={n}>
                   {n} km
@@ -301,7 +308,7 @@ export function PlanForm({
             </select>
           </Field>
         </div>
-        <Field label="Kinds of places" hint={f.kinds ? undefined : "Following Settings. Tap to choose for this plan."}>
+        <Field label={t("Kinds of places")} hint={f.kinds ? undefined : t("Following Settings. Tap to choose for this plan.")}>
           <div className="flex flex-wrap gap-2">
             {Object.entries(KINDS).map(([k, v]) => {
               const on = kinds.includes(k);
@@ -312,19 +319,19 @@ export function PlanForm({
                   className={`chip ${on ? "bg-brand-700 text-white ring-brand-700" : "ring-slate-200 dark:ring-slate-700"}`}
                   onClick={() => set("kinds", on ? kinds.filter((x) => x !== k) : [...kinds, k])}
                 >
-                  {v.label}
+                  {t(v.label)}
                 </button>
               );
             })}
           </div>
         </Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Name (optional)">
-            <input className="input" placeholder="e.g. Taichung in March" value={f.name} onChange={(e) => set("name", e.target.value)} />
+          <Field label={t("Name (optional)")}>
+            <input className="input" placeholder={t("e.g. Taichung in March")} value={f.name} onChange={(e) => set("name", e.target.value)} />
           </Field>
-          <Field label="Part of a trip">
+          <Field label={t("Part of a trip")}>
             <select className="input" value={f.trip_watch_id} onChange={(e) => set("trip_watch_id", e.target.value)}>
-              <option value="">Not linked</option>
+              <option value="">{t("Not linked")}</option>
               {watches.map((w) => (
                 <option key={w.id} value={w.id}>
                   {w.name ? `${w.name} · ` : ""}
@@ -339,10 +346,10 @@ export function PlanForm({
       {busy && <p className="hint text-center">{busy}</p>}
       <div className="grid grid-cols-2 gap-2">
         <button className="btn-ghost" onClick={onCancel} disabled={!!busy}>
-          Cancel
+          {t("Cancel")}
         </button>
         <button className="btn-primary" onClick={save} disabled={!!busy}>
-          {busy ? "Working…" : plan ? "Save" : "Make the plan"}
+          {busy ? t("Working…") : plan ? t("Save") : t("Make the plan")}
         </button>
       </div>
     </div>

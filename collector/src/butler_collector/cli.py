@@ -270,17 +270,28 @@ def cmd_run(a: argparse.Namespace) -> int:
 
 
 def cmd_sync_airports(a: argparse.Namespace) -> int:
-    from butler_collector.airports import fetch_airports_csv, parse_airports
+    from butler_collector.airports import add_zh_names, fetch_airports_csv, parse_airports
 
     store = _store()
     countries = a.countries and _codes(a.countries) or store.get_preferences()["departure_countries"]
     rows = parse_airports(fetch_airports_csv(), countries, destinations=True)
-    n = store.upsert_airports(rows)
+    zh = add_zh_names(rows)
+    try:
+        n = store.upsert_airports(rows)
+    except Exception:
+        if not zh:
+            raise
+        # The database update that adds the Chinese name columns hasn't run yet.
+        for r in rows:
+            for k in ("name_zh_hans", "name_zh_hant", "city_zh_hans", "city_zh_hant"):
+                r.pop(k, None)
+        n = store.upsert_airports(rows)
+        zh = 0
     home = [r for r in rows if r["country_code"] in countries]
     scheduled = sum(1 for r in home if r["scheduled_service"])
     print(
         f"Synced {n} airports: {len(home)} in {', '.join(countries)} ({scheduled} with scheduled flights), "
-        f"the rest as destinations."
+        f"the rest as destinations. {zh} have Chinese names from Wikidata."
     )
     return 0
 

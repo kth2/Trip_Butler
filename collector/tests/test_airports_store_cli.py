@@ -136,3 +136,45 @@ def test_bulk_insert_rows_get_the_same_keys():
     got = uniform_rows([{"price": 1, "seller_name": "AirAsia"}, {"price": 2}])
     assert got == [{"price": 1, "seller_name": "AirAsia"}, {"price": 2, "seller_name": None}]
     assert uniform_rows({"a": 1}) == {"a": 1}
+
+
+def _b(**kw):
+    return {k: {"value": v} for k, v in kw.items()}
+
+
+def test_zh_names_pick_script_and_matching_city():
+    from butler_collector.airports import add_zh_names, zh_names
+
+    airports = [
+        _b(iata="KUL", lang="zh-hans", label="吉隆坡国际机场"),
+        _b(iata="KUL", lang="zh-hant", label="吉隆坡國際機場"),
+        _b(iata="TPE", lang="zh", label="臺灣桃園國際機場"),
+    ]
+    cities = [
+        _b(iata="KUL", city="Q1", en="Kuala Lumpur", lang="zh-hans", label="吉隆坡"),
+        _b(iata="KUL", city="Q2", en="Sepang", lang="zh-hans", label="雪邦"),
+        _b(iata="TPE", city="Q3", en="Taipei", lang="zh-tw", label="臺北"),
+    ]
+    got = zh_names(airports, cities, {"KUL": "Sepang", "TPE": "Taoyuan"})
+    assert got["KUL"] == {"name_zh_hans": "吉隆坡国际机场", "name_zh_hant": "吉隆坡國際機場",
+                          "city_zh_hans": "雪邦", "city_zh_hant": None}
+    # Plain "zh" fills both; the app converts it to the chosen script.
+    assert got["TPE"]["name_zh_hans"] == got["TPE"]["name_zh_hant"] == "臺灣桃園國際機場"
+    assert got["TPE"]["city_zh_hant"] == "臺北"
+
+    rows = parse_airports(CSV, ["MY"])
+    answers = iter([airports, cities])
+    assert add_zh_names(rows, fetch=lambda q: next(answers)) == 1
+    assert rows[0]["name_zh_hans"] == "吉隆坡国际机场" and rows[1]["name_zh_hans"] is None
+
+
+def test_zh_names_failure_leaves_rows_alone():
+    from butler_collector.airports import add_zh_names
+
+    rows = parse_airports(CSV, ["MY"])
+
+    def boom(q):
+        raise httpx.ConnectError("no route")
+
+    assert add_zh_names(rows, fetch=boom) == 0
+    assert "name_zh_hans" not in rows[0]

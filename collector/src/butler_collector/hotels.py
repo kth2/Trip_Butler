@@ -27,6 +27,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
 from urllib.parse import quote
 
+from butler_collector import localize
 from butler_collector.engine import fmt_myr, should_alert
 from butler_collector.sources.base import SourceError
 from butler_collector.stay import stay_from_flight
@@ -456,8 +457,9 @@ def run_hotels(
             score.total_myr, store.last_hotel_alert(wid), prefs, now
         ):
             label = w.get("name") or w["city"]
-            title = f"Buy: {top['hotel_name']} {fmt_myr(score.total_myr)} ({label})"
-            body = f"{checkin.isoformat()} to {checkout.isoformat()}. " + " ".join(score.reasons[-2:])
+            lang = localize.language(prefs)
+            title = localize.hotel_title(top["hotel_name"], fmt_myr(score.total_myr), label, lang)
+            body = localize.body([localize.dates(checkin.isoformat(), checkout.isoformat(), lang)], score.reasons[-2:], lang)
             url = top.get("seller_url") or top.get("page_url")
             alert = store.create_alert({"hotel_watch_id": wid, "hotel_observation_id": top["id"], "title": title,
                                         "body": body, "verify_url": url, "price": score.total_myr,

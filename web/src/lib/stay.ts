@@ -1,3 +1,4 @@
+import { getLang, t, tk, tn } from "./i18n";
 /** Hotel dates and day-plan hours from the trip's flight.
  * Same rules as collector/src/butler_collector/stay.py, so the dates shown are the dates searched. */
 
@@ -34,7 +35,7 @@ export interface Stay {
   notes: string[];
 }
 
-const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const DAYS = [tk("Sun"), tk("Mon"), tk("Tue"), tk("Wed"), tk("Thu"), tk("Fri"), tk("Sat")];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** Local wall-clock time "2027-03-10T13:20:00" as minutes since the epoch, with no time zone shifts. */
@@ -50,11 +51,12 @@ const hm = (min: number) => new Date(min * 60000).toISOString().slice(11, 16);
 const atHour = (min: number, h: number) => Math.floor(min / 1440) * 1440 + h * 60;
 function dayName(iso: string): string {
   const d = new Date(`${iso}T00:00:00Z`);
+  if (getLang() !== "en") return `${d.getUTCMonth() + 1}月${d.getUTCDate()}日（${t(DAYS[d.getUTCDay()])}）`;
   return `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
 }
 function hours(min: number): string {
   const h = Math.round((min / 60) * 2) / 2;
-  return `${h} hour${h === 1 ? "" : "s"}`;
+  return tn(h, "{n} hour", "{n} hours");
 }
 export function addDays(iso: string, n: number): string {
   return dateOf(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 60000 + n * 1440);
@@ -74,19 +76,22 @@ export function stayFromFlight(f: Partial<TripFlight>, r: StayRules): Stay | nul
     checkin = dateOf(arrive);
     if (beforeH && hourOf(arrive) < beforeH) {
       checkin = addDays(checkin, -1);
-      notes.push(`You land ${dayName(dateOf(arrive))} at ${hm(arrive)}, so the stay starts the night before and a bed is ready when you arrive.`);
+      notes.push(t("You land {day} at {time}, so the stay starts the night before and a bed is ready when you arrive.", { day: dayName(dateOf(arrive)), time: hm(arrive) }));
     } else {
       // Time between reaching the hotel and the usual check-in.
       const wait = atHour(arrive, checkinH) - arrive - (r.arrival_transfer_minutes ?? 90);
       notes.push(
         wait > 60
-          ? `You land ${dayName(dateOf(arrive))} at ${hm(arrive)}, so you reach the hotel about ${hours(wait)} before the usual ${pad(checkinH)}:00 check-in: ask for early check-in or leave bags at the hotel.`
-          : `You land ${dayName(dateOf(arrive))} at ${hm(arrive)}.`,
+          ? t(
+              "You land {day} at {time}, so you reach the hotel about {hours} before the usual {checkin}:00 check-in: ask for early check-in or leave bags at the hotel.",
+              { day: dayName(dateOf(arrive)), time: hm(arrive), hours: hours(wait), checkin: pad(checkinH) },
+            )
+          : t("You land {day} at {time}.", { day: dayName(dateOf(arrive)), time: hm(arrive) }),
       );
     }
   } else if (f.depart_date) {
     checkin = f.depart_date;
-    notes.push("Landing time unknown, so check-in is the departure date. Check the flight lands that day.");
+    notes.push(t("Landing time unknown, so check-in is the departure date. Check the flight lands that day."));
   } else return null;
 
   let checkout: string | null = null;
@@ -96,12 +101,20 @@ export function stayFromFlight(f: Partial<TripFlight>, r: StayRules): Stay | nul
     checkout = dateOf(leave);
     const gap = leave - atHour(leave, checkoutH);
     if (dateOf(leave) < dateOf(takeOff))
-      notes.push(`Your flight home leaves ${dayName(dateOf(takeOff))} at ${hm(takeOff)}, so you head to the airport the evening before; check-out is that day.`);
+      notes.push(
+        t("Your flight home leaves {day} at {time}, so you head to the airport the evening before; check-out is that day.", {
+          day: dayName(dateOf(takeOff)),
+          time: hm(takeOff),
+        }),
+      );
     else if (gap > 120)
       notes.push(
-        `Your flight home leaves at ${hm(takeOff)}: about ${hours(gap)} between the ${pad(checkoutH)}:00 check-out and leaving for the airport, so ask for a late check-out or leave bags at the hotel.`,
+        t(
+          "Your flight home leaves at {time}: about {hours} between the {checkout}:00 check-out and leaving for the airport, so ask for a late check-out or leave bags at the hotel.",
+          { time: hm(takeOff), hours: hours(gap), checkout: pad(checkoutH) },
+        ),
       );
-    else notes.push(`Your flight home leaves ${dayName(dateOf(takeOff))} at ${hm(takeOff)}.`);
+    else notes.push(t("Your flight home leaves {day} at {time}.", { day: dayName(dateOf(takeOff)), time: hm(takeOff) }));
   } else if (f.return_date) checkout = f.return_date;
   if (checkout !== null && checkout <= checkin) checkout = addDays(checkin, 1);
   return { checkin, checkout, notes };
@@ -129,22 +142,26 @@ export function dayWindows(dates: string[], f: Partial<TripFlight> | null | unde
     if (arrive !== null && dateOf(arrive) === d) {
       const ready = arrive + (r.arrival_transfer_minutes ?? 90);
       from = Math.max(from, (ready - Math.floor(arrive / 1440) * 1440));
-      notes.push(`Land ${hm(arrive)}`);
+      notes.push(t("Land {time}", { time: hm(arrive) }));
     } else if (arrive !== null && d < dateOf(arrive)) {
       from = to; // before you arrive
-      notes.push(`You land ${dayName(dateOf(arrive))}`);
+      notes.push(t("You land {day}", { day: dayName(dateOf(arrive)) }));
     }
     if (leave !== null && takeOff !== null) {
       if (dateOf(leave) === d) {
         to = Math.min(to, leave - Math.floor(leave / 1440) * 1440);
-        notes.push(`leave for the airport by ${hm(leave)} (flight ${hm(takeOff)}${dateOf(takeOff) !== d ? " after midnight" : ""})`);
+        notes.push(
+          dateOf(takeOff) !== d
+            ? t("leave for the airport by {leave} (flight {time} after midnight)", { leave: hm(leave), time: hm(takeOff) })
+            : t("leave for the airport by {leave} (flight {time})", { leave: hm(leave), time: hm(takeOff) }),
+        );
       } else if (d > dateOf(leave)) {
         to = from;
-        notes.push(`flight home ${hm(takeOff)}`);
+        notes.push(t("flight home {time}", { time: hm(takeOff) }));
       }
     }
     const h = Math.max(0, (to - from) / 60);
-    const note = notes.length ? notes.join(", ").replace(/^./, (c) => c.toUpperCase()) : null;
+    const note = notes.length ? notes.join(getLang() === "en" ? ", " : "，").replace(/^./, (c) => c.toUpperCase()) : null;
     return { hours: Math.round(Math.min(h, full) * 10) / 10, note };
   });
 }

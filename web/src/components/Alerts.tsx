@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ago, money } from "../lib/format";
+import { t, tn } from "../lib/i18n";
 import { supabase } from "../lib/supabase";
 import type { Alert } from "../lib/types";
 import { Empty } from "./ui";
@@ -14,15 +15,15 @@ export function Alerts({ alerts, onChanged, autoDays }: { alerts: Alert[]; onCha
   const old = alerts.filter((a) => a.dismissed_at);
   if (alerts.length === 0) {
     return (
-      <Empty title="No alerts yet">
-        When a watched route drops into its cheapest range, a Buy alert shows up here and on your phone.
+      <Empty title={t("No alerts yet")}>
+        {t("When a watched route drops into its cheapest range, a Buy alert shows up here and on your phone.")}
       </Empty>
     );
   }
   const days = autoDays ?? 3;
   return (
     <div className="space-y-3">
-      {open.length === 0 && <p className="hint">No new alerts.</p>}
+      {open.length === 0 && <p className="hint">{t("No new alerts.")}</p>}
       {[...open, ...(showOld ? old : [])].map((a) => (
         <article key={a.id} className={`card ${a.dismissed_at ? "opacity-60" : ""}`}>
           <div className="flex items-start justify-between gap-3">
@@ -33,12 +34,12 @@ export function Alerts({ alerts, onChanged, autoDays }: { alerts: Alert[]; onCha
           <div className="mt-3 flex gap-2">
             {a.verify_url && (
               <a className="btn-primary flex-1" href={a.verify_url} target="_blank" rel="noreferrer">
-                Check {a.price ? money(a.price) : "price"}
+                {a.price ? t("Check {price}", { price: money(a.price) }) : t("Check price")}
               </a>
             )}
             {!a.dismissed_at && (
               <button className="btn-ghost" onClick={() => dismiss(a.id)}>
-                Dismiss
+                {t("Dismiss")}
               </button>
             )}
           </div>
@@ -46,10 +47,10 @@ export function Alerts({ alerts, onChanged, autoDays }: { alerts: Alert[]; onCha
       ))}
       {old.length > 0 && (
         <button type="button" className="hint w-full py-2 underline" onClick={() => setShowOld(!showOld)}>
-          {showOld ? "Hide earlier alerts" : `Show ${old.length} earlier alert${old.length === 1 ? "" : "s"}`}
+          {showOld ? t("Hide earlier alerts") : tn(old.length, "Show {n} earlier alert", "Show {n} earlier alerts")}
         </button>
       )}
-      {days > 0 && <p className="hint text-center">Alerts clear themselves after {days} day{days === 1 ? "" : "s"}. Change this in Settings.</p>}
+      {days > 0 && <p className="hint text-center">{tn(days, "Alerts clear themselves after {n} day. Change this in Settings.", "Alerts clear themselves after {n} days. Change this in Settings.")}</p>}
     </div>
   );
 }

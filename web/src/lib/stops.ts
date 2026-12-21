@@ -1,11 +1,12 @@
 import type { BestByStops } from "./types";
 import { duration, money } from "./format";
+import { t, tn } from "./i18n";
 
 /** "Direct", "1 stop", "2+ stops": stops on the busier direction of the trip. */
 export function stopGroupLabel(legStops: number): string {
-  if (legStops <= 0) return "Direct";
-  if (legStops === 1) return "1 stop";
-  return "2+ stops";
+  if (legStops <= 0) return t("Direct");
+  if (legStops === 1) return t("1 stop");
+  return t("2+ stops");
 }
 
 export interface StopChoice {
@@ -38,13 +39,14 @@ export function tradeOff(choices: StopChoice[]): string | null {
   if (choices.length < 2) return null;
   const quick = choices[0].row;
   const cheap = choices.reduce((a, b) => (Number(b.row.price) < Number(a.row.price) ? b : a)).row;
-  if (quick === cheap) return `${stopGroupLabel(quick.leg_stops)} is also the cheapest.`;
+  const kind = stopGroupLabel(quick.leg_stops);
+  if (quick === cheap) return t("{kind} is also the cheapest.", { kind });
   const more = Number(quick.price) - Number(cheap.price);
   const saved = quick.duration_minutes && cheap.duration_minutes ? cheap.duration_minutes - quick.duration_minutes : null;
-  const cost = `${stopGroupLabel(quick.leg_stops)} costs ${money(more, quick.currency)} more`;
-  if (saved === null) return `${cost}.`;
-  if (saved <= 0) return `${cost} and isn't quicker.`;
-  return `${cost} and saves ${duration(saved)}.`;
+  const vars = { kind, more: money(more, quick.currency), saved: duration(saved) };
+  if (saved === null) return t("{kind} costs {more} more.", vars);
+  if (saved <= 0) return t("{kind} costs {more} more and isn't quicker.", vars);
+  return t("{kind} costs {more} more and saves {saved}.", vars);
 }
 
 /** Stops on the busier direction of one fare, from its per-direction counts
@@ -88,14 +90,14 @@ export function allowedKinds(maxStops: string | null | undefined): number[] {
 export function fareStopsText(f: FareLike): string {
   const out = f.out_stops === null || f.out_stops === undefined || f.out_stops === "" ? null : Number(f.out_stops);
   const back = f.back_stops === null || f.back_stops === undefined || f.back_stops === "" ? null : Number(f.back_stops);
-  const one = (n: number) => (n === 0 ? "direct" : `${n} stop${n > 1 ? "s" : ""}`);
+  const one = (n: number) => (n === 0 ? t("direct") : tn(n, "{n} stop", "{n} stops"));
   if (out !== null && back !== null) {
-    if (out === back) return out === 0 ? "Direct both ways" : `${one(out)} each way`;
-    return `${one(out)} out, ${one(back)} back`;
+    if (out === back) return out === 0 ? t("Direct both ways") : t("{stops} each way", { stops: one(out) });
+    return t("{out} out, {back} back", { out: one(out), back: one(back) });
   }
   const n = out ?? f.stops;
   if (n === null || n === undefined) return "";
-  return n === 0 ? "Direct" : one(n);
+  return n === 0 ? t("Direct") : one(n);
 }
 
 /** The same itinerary quoted more than once in a check shows once. */

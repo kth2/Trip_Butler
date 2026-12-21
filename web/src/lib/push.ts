@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { must, supabase } from "./supabase";
 
 export function pushSupported(): boolean {
@@ -20,13 +21,13 @@ export async function currentSubscription(): Promise<PushSubscription | null> {
 
 /** Ask permission, subscribe this phone, and save it so the server can notify it. */
 export async function enablePush(): Promise<void> {
-  if (!pushSupported()) throw new Error("This browser can't receive notifications. Install the app first.");
+  if (!pushSupported()) throw new Error(t("This browser can't receive notifications. Install the app first."));
   const rows = must(
     await supabase().from("app_config").select("value").eq("key", "vapid_public_key").maybeSingle(),
   ) as { value: string } | null;
-  if (!rows) throw new Error("The server hasn't made its notification key yet. It appears after the first collector run.");
+  if (!rows) throw new Error(t("The server hasn't made its notification key yet. It appears after the first collector run."));
   const permission = await Notification.requestPermission();
-  if (permission !== "granted") throw new Error("Notifications were blocked. Allow them in your phone's settings.");
+  if (permission !== "granted") throw new Error(t("Notifications were blocked. Allow them in your phone's settings."));
   const reg = await navigator.serviceWorker.ready;
   const sub =
     (await reg.pushManager.getSubscription()) ??

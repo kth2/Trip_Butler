@@ -10,6 +10,8 @@ export type Verdict = "buy" | "wait" | "not_enough_data";
 
 export interface Preferences {
   id: number;
+  /** App language: "en", "zh-Hans" or "zh-Hant" (missing before the database update). */
+  language?: string;
   default_origins: string[];
   departure_countries: string[];
   adults: number;
@@ -216,6 +218,10 @@ export interface Airport {
   latitude?: number | null;
   longitude?: number | null;
   airport_type?: string | null;
+  name_zh_hans?: string | null;
+  name_zh_hant?: string | null;
+  city_zh_hans?: string | null;
+  city_zh_hant?: string | null;
 }
 
 export interface CollectorRun {

@@ -16,6 +16,8 @@ import { ErrorBox, Spinner } from "./components/ui";
 import { WatchDetail } from "./components/WatchDetail";
 import { WatchForm } from "./components/WatchForm";
 import { connection, must, supabase } from "./lib/supabase";
+import { getLang, isLang, setLang, t, useLang } from "./lib/i18n";
+import { loadConverters, onConvertersReady, rememberAirports, type NamedAirport } from "./lib/names";
 import type { Alert, BestByStops, BestCurrent, CollectorRun, DailyPrice, HotelBest, HotelProfile, HotelWatch, Preferences, TripFlight, TripPlan, Watch } from "./lib/types";
 
 function useHash(): [string, (h: string) => void] {
@@ -65,9 +67,12 @@ async function loadAll(): Promise<Data> {
     db.from("watch_best_by_stops").select("*"),
   ]);
   const prefRow = must(prefs) as Preferences | null;
+  await syncLanguage(prefRow);
+  const watchList = must(watches) as Watch[];
+  await loadAirportNames(watchList);
   return {
     prefs: prefRow,
-    watches: must(watches) as Watch[],
+    watches: watchList,
     best: must(best) as BestCurrent[],
     byStops: (byStops.error ? [] : byStops.data) as BestByStops[],
     daily: must(daily) as DailyPrice[],
@@ -82,6 +87,27 @@ async function loadAll(): Promise<Data> {
   };
 }
 
+/** The language saved in Settings wins; a Chinese choice made on the sign-in
+ * screen is saved the first time, while the saved one is still the default. */
+async function syncLanguage(prefs: Preferences | null): Promise<void> {
+  const saved = prefs?.language;
+  if (!prefs || !isLang(saved)) return;
+  if (saved === "en" && getLang() !== "en") {
+    const { error } = await supabase().from("preferences").update({ language: getLang() }).eq("id", 1);
+    if (!error) prefs.language = getLang();
+    return;
+  }
+  setLang(saved);
+}
+
+/** City names for the airports your routes use, so a route can say where it goes. */
+async function loadAirportNames(watches: Watch[]): Promise<void> {
+  const codes = [...new Set(watches.flatMap((w) => [w.destination, ...(w.origins ?? [])]).filter(Boolean))] as string[];
+  if (!codes.length) return;
+  const { data, error } = await supabase().from("airports").select("*").in("iata_code", codes);
+  if (!error) rememberAirports((data ?? []) as NamedAirport[]);
+}
+
 /** Alerts left open past the setting are dismissed, so they don't pile up. */
 async function clearStaleAlerts(alerts: Alert[], days: number): Promise<Alert[]> {
   const ids = staleAlertIds(alerts, days);
@@ -93,6 +119,13 @@ async function clearStaleAlerts(alerts: Alert[], days: number): Promise<Alert[]>
 }
 
 export default function App() {
+  const lang = useLang();
+  const [, setNamesReady] = useState(0);
+  useEffect(() => onConvertersReady(() => setNamesReady((n) => n + 1)), []);
+  useEffect(() => {
+    document.documentElement.lang = lang === "zh-Hans" ? "zh-CN" : lang === "zh-Hant" ? "zh-TW" : "en";
+    if (lang !== "en") loadConverters();
+  }, [lang]);
   const [connected, setConnected] = useState(() => connection() !== null);
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [owner, setOwner] = useState<boolean | null>(null);
@@ -162,7 +195,7 @@ export default function App() {
   if (!connected) return <Connect onDone={() => setConnected(true)} />;
   if (session === undefined) return <Spinner />;
   if (!session) return <SignIn />;
-  if (owner === null) return <Spinner label="Checking your account" />;
+  if (owner === null) return <Spinner label={t("Checking your account")} />;
   if (!owner) return <NotOwner onSignOut={signOut} />;
 
   const [path, query = ""] = hash.split("?");
@@ -173,7 +206,7 @@ export default function App() {
   const watch = parts[0] === "watch" ? data.watches.find((w) => w.id === parts[1]) : undefined;
   const unread = data.alerts.filter((a) => !a.dismissed_at).length;
 
-  let title = "Flight radar";
+  let title = t("Flight radar");
   let screen: React.ReactNode;
   const planForm = (p?: TripPlan) => {
     const q = new URLSearchParams(query);
@@ -200,13 +233,13 @@ export default function App() {
     );
   };
   if (parts[0] === "plan" && parts[1] === "new") {
-    title = "New plan";
+    title = t("New plan");
     screen = planForm();
   } else if (plan && parts[2] === "edit") {
-    title = "Edit plan";
+    title = t("Edit plan");
     screen = planForm(plan);
   } else if (plan) {
-    title = "Plan";
+    title = t("Plan");
     screen = (
       <PlanDetail
         key={plan.id + plan.updated_at}
@@ -219,10 +252,10 @@ export default function App() {
       />
     );
   } else if (tab === "plan") {
-    title = "Day plans";
+    title = t("Day plans");
     screen = <Plans plans={data.plans} onOpen={(id) => go(`/plan/${id}`)} onAdd={() => go("/plan/new")} />;
   } else if (parts[0] === "hotel" && parts[1] === "new") {
-    title = "Watch hotels";
+    title = t("Watch hotels");
     screen = (
       <HotelForm
         tripId={new URLSearchParams(query).get("trip") ?? undefined}
@@ -235,7 +268,7 @@ export default function App() {
       />
     );
   } else if (hotel && parts[2] === "edit") {
-    title = "Edit hotel watch";
+    title = t("Edit hotel watch");
     screen = (
       <HotelForm
         hotel={hotel}
@@ -248,7 +281,7 @@ export default function App() {
       />
     );
   } else if (hotel) {
-    title = "Hotel";
+    title = t("Hotel");
     screen = (
       <HotelDetail
         key={hotel.id}
@@ -263,7 +296,7 @@ export default function App() {
       />
     );
   } else if (parts[0] === "new") {
-    title = "New route";
+    title = t("New route");
     screen = (
       <WatchForm
         prefs={data.prefs}
@@ -272,7 +305,7 @@ export default function App() {
       />
     );
   } else if (watch && parts[2] === "edit") {
-    title = "Edit route";
+    title = t("Edit route");
     screen = (
       <WatchForm
         watch={watch}
@@ -282,7 +315,7 @@ export default function App() {
       />
     );
   } else if (watch) {
-    title = "Route";
+    title = t("Route");
     screen = (
       <WatchDetail
         key={watch.id}
@@ -300,13 +333,13 @@ export default function App() {
       />
     );
   } else if (tab === "explore") {
-    title = "Explore";
+    title = t("Explore");
     screen = <Explore prefs={data.prefs} onWatched={async (id) => { await reload(); go(`/watch/${id}`); }} />;
   } else if (tab === "alerts") {
-    title = "Alerts";
+    title = t("Alerts");
     screen = <Alerts alerts={data.alerts} onChanged={reload} autoDays={data.prefs?.alert_auto_dismiss_days} />;
   } else if (tab === "settings") {
-    title = "Settings";
+    title = t("Settings");
     screen = data.prefs ? <Settings prefs={data.prefs} onSaved={reload} onSignOut={signOut} /> : <Spinner />;
   } else {
     screen = (
@@ -352,7 +385,7 @@ export default function App() {
     <div className="mx-auto min-h-screen max-w-xl pb-24">
       <header className="sticky top-0 z-20 flex items-center gap-2 bg-slate-50/90 px-4 pb-2 pt-[max(env(safe-area-inset-top),0.75rem)] backdrop-blur dark:bg-[#0b1220]/90">
         {!isRoot && (
-          <button className="-ml-2 rounded-lg px-2 py-1 text-2xl leading-none" aria-label="Back" onClick={() => history.back()}>
+          <button className="-ml-2 rounded-lg px-2 py-1 text-2xl leading-none" aria-label={t("Back")} onClick={() => history.back()}>
             ‹
           </button>
         )}
@@ -360,7 +393,7 @@ export default function App() {
         {loading && <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-brand-600" />}
         {tab !== "settings" && tab !== "explore" && parts[0] !== "new" && parts[0] !== "hotel" && parts[0] !== "plan" && !parts[2] && (
           <button className="btn-primary px-3 py-1.5 text-sm" onClick={() => go("/new")}>
-            + Route
+            {t("+ Route")}
           </button>
         )}
       </header>
@@ -370,11 +403,11 @@ export default function App() {
       </main>
       <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur dark:border-slate-800 dark:bg-slate-950/95">
         <div className="mx-auto flex max-w-xl">
-          <NavItem to="/" label="Radar" icon="◎" />
-          <NavItem to="/explore" label="Explore" icon="✈︎" />
-          <NavItem to="/plan" label="Plans" icon="🗺︎" />
-          <NavItem to="/alerts" label="Alerts" icon="🔔" badge={unread} />
-          <NavItem to="/settings" label="Settings" icon="⚙︎" />
+          <NavItem to="/" label={t("Radar")} icon="◎" />
+          <NavItem to="/explore" label={t("Explore")} icon="✈︎" />
+          <NavItem to="/plan" label={t("Plans")} icon="🗺︎" />
+          <NavItem to="/alerts" label={t("Alerts")} icon="🔔" badge={unread} />
+          <NavItem to="/settings" label={t("Settings")} icon="⚙︎" />
         </div>
       </nav>
     </div>

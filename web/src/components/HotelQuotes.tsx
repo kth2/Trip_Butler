@@ -1,3 +1,4 @@
+import { t } from "../lib/i18n";
 import { useEffect, useState } from "react";
 import { CURRENCIES, cleanUrl, compareQuote, rateToMyr } from "../lib/booking";
 import { day, money } from "../lib/format";
@@ -34,7 +35,7 @@ export function HotelQuotes({
 }) {
   const [quotes, setQuotes] = useState<HotelQuote[] | null>(null);
   const [open, setOpen] = useState(false);
-  const [f, setF] = useState({ hotel_name: hotelNames[0] ?? "", seller: "Official site", price: "", currency: "MYR", url: "", note: "" });
+  const [f, setF] = useState({ hotel_name: hotelNames[0] ?? "", seller: t("Official site"), price: "", currency: "MYR", url: "", note: "" });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -59,10 +60,10 @@ export function HotelQuotes({
   const add = async () => {
     setError(null);
     const price = Number(f.price.replace(/[^\d.]/g, ""));
-    if (!f.hotel_name.trim()) return setError("Which hotel is this price for?");
-    if (!(price > 0)) return setError("Type the total price for the whole stay.");
+    if (!f.hotel_name.trim()) return setError(t("Which hotel is this price for?"));
+    if (!(price > 0)) return setError(t("Type the total price for the whole stay."));
     const url = f.url.trim() ? cleanUrl(f.url) : null;
-    if (f.url.trim() && !url) return setError("That link doesn't look like a web address.");
+    if (f.url.trim() && !url) return setError(t("That link doesn't look like a web address."));
     setBusy(true);
     try {
       const rate = await rateToMyr(f.currency, () => storedRate(f.currency));
@@ -70,7 +71,7 @@ export function HotelQuotes({
         await supabase().from("hotel_quotes").insert({
           hotel_watch_id: hotel.id,
           hotel_name: f.hotel_name.trim(),
-          seller: f.seller.trim() || "Official site",
+          seller: f.seller.trim() || t("Official site"),
           price_total: price,
           currency: f.currency,
           total_myr: rate ? Math.round(price * rate * 100) / 100 : null,
@@ -95,11 +96,13 @@ export function HotelQuotes({
   };
 
   return (
-    <Section title="Prices you checked" note="From the hotel's own website or any site Google doesn't show. Type the total for the whole stay.">
+    <Section title={t("Prices you checked")} note={t("From the hotel's own website or any site Google doesn't show. Type the total for the whole stay.")}>
       {quotes && quotes.length > 0 && (
         <ul className="divide-y divide-slate-100 dark:divide-slate-800">
           {quotes.map((q) => {
-            const cmp = compareQuote(q, google(q.hotel_name));
+            const g = google(q.hotel_name);
+            const cmp = compareQuote(q, g);
+            const cheaper = q.total_myr !== null && g?.total_myr != null && Math.round(g.total_myr - q.total_myr) >= 1;
             return (
               <li key={q.id} className="py-2 text-sm">
                 <div className="flex items-start justify-between gap-3">
@@ -115,15 +118,15 @@ export function HotelQuotes({
                     {q.currency !== "MYR" && <div className="hint">{money(q.price_total, q.currency)}</div>}
                   </div>
                 </div>
-                {cmp && <p className={`mt-1 ${cmp.includes("cheaper than") ? "text-emerald-700 dark:text-emerald-400" : "hint"}`}>{cmp}</p>}
+                {cmp && <p className={`mt-1 ${cheaper ? "text-emerald-700 dark:text-emerald-400" : "hint"}`}>{cmp}</p>}
                 <div className="mt-1 flex gap-4">
                   {q.url && (
                     <a className="hint underline" href={q.url} target="_blank" rel="noreferrer">
-                      Open ↗
+                      {t("Open ↗")}
                     </a>
                   )}
                   <button className="hint underline" onClick={() => remove(q.id)}>
-                    Remove
+                    {t("Remove")}
                   </button>
                 </div>
               </li>
@@ -133,7 +136,7 @@ export function HotelQuotes({
       )}
       {open ? (
         <div className="space-y-3">
-          <Field label="Hotel">
+          <Field label={t("Hotel")}>
             <input className="input" list="quote-hotels" value={f.hotel_name} onChange={(e) => setF({ ...f, hotel_name: e.target.value })} />
             <datalist id="quote-hotels">
               {hotelNames.map((n) => (
@@ -141,16 +144,16 @@ export function HotelQuotes({
               ))}
             </datalist>
           </Field>
-          <Field label="Where">
-            <input className="input" placeholder="Official site" value={f.seller} onChange={(e) => setF({ ...f, seller: e.target.value })} />
+          <Field label={t("Where")}>
+            <input className="input" placeholder={t("Official site")} value={f.seller} onChange={(e) => setF({ ...f, seller: e.target.value })} />
           </Field>
           <div className="grid grid-cols-3 gap-3">
             <div className="col-span-2">
-              <Field label="Total for the stay">
+              <Field label={t("Total for the stay")}>
                 <input className="input" inputMode="decimal" value={f.price} onChange={(e) => setF({ ...f, price: e.target.value })} />
               </Field>
             </div>
-            <Field label="Currency">
+            <Field label={t("Currency")}>
               <select className="input" value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value })}>
                 {CURRENCIES.map((c) => (
                   <option key={c}>{c}</option>
@@ -158,18 +161,18 @@ export function HotelQuotes({
               </select>
             </Field>
           </div>
-          <Field label="Link (optional)">
+          <Field label={t("Link (optional)")}>
             <input className="input" inputMode="url" value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} />
           </Field>
-          <Field label="Note (optional)" hint="e.g. free cancellation, breakfast, dorm bed">
+          <Field label={t("Note (optional)")} hint={t("e.g. free cancellation, breakfast, dorm bed")}>
             <input className="input" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
           </Field>
           <div className="grid grid-cols-2 gap-2">
             <button className="btn-ghost" onClick={() => setOpen(false)} disabled={busy}>
-              Cancel
+              {t("Cancel")}
             </button>
             <button className="btn-primary" onClick={add} disabled={busy}>
-              {busy ? "Saving…" : "Add price"}
+              {busy ? t("Saving…") : t("Add price")}
             </button>
           </div>
         </div>

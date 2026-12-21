@@ -1,17 +1,18 @@
 import type { ReactNode } from "react";
+import { t } from "../lib/i18n";
 import type { Verdict } from "../lib/types";
 
 export function VerdictBadge({ verdict, confidence }: { verdict: Verdict | null; confidence?: string | null }) {
   const map: Record<string, [string, string]> = {
-    buy: ["Buy", "bg-emerald-100 text-emerald-800 ring-emerald-200 dark:bg-emerald-950 dark:text-emerald-300 dark:ring-emerald-900"],
-    wait: ["Wait", "bg-amber-100 text-amber-800 ring-amber-200 dark:bg-amber-950 dark:text-amber-300 dark:ring-amber-900"],
-    not_enough_data: ["Not enough data", "bg-slate-100 text-slate-600 ring-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700"],
+    buy: [t("Buy"), "bg-emerald-100 text-emerald-800 ring-emerald-200 dark:bg-emerald-950 dark:text-emerald-300 dark:ring-emerald-900"],
+    wait: [t("Wait"), "bg-amber-100 text-amber-800 ring-amber-200 dark:bg-amber-950 dark:text-amber-300 dark:ring-amber-900"],
+    not_enough_data: [t("Not enough data"), "bg-slate-100 text-slate-600 ring-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700"],
   };
   const [label, cls] = map[verdict ?? "not_enough_data"];
   return (
     <span className={`chip ${cls} py-1 text-xs`}>
       {label}
-      {confidence && verdict !== "not_enough_data" ? ` · ${confidence}` : ""}
+      {confidence && verdict !== "not_enough_data" ? ` · ${t(confidence)}` : ""}
     </span>
   );
 }
@@ -47,7 +48,7 @@ export function ErrorBox({ error }: { error: string | null }) {
   );
 }
 
-export function Spinner({ label = "Loading" }: { label?: string }) {
+export function Spinner({ label = t("Loading") }: { label?: string }) {
   return (
     <div className="flex items-center justify-center gap-2 py-10 text-sm text-slate-500">
       <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-brand-600" />
@@ -98,12 +99,12 @@ export function ChoiceTags({ cheapest, fastest }: { cheapest: boolean; fastest: 
     <>
       {cheapest && (
         <span className="chip bg-emerald-100 py-0.5 text-[11px] text-emerald-800 ring-emerald-200 dark:bg-emerald-950 dark:text-emerald-300 dark:ring-emerald-900">
-          Cheapest
+          {t("Cheapest")}
         </span>
       )}
       {fastest && (
         <span className="chip bg-sky-100 py-0.5 text-[11px] text-sky-800 ring-sky-200 dark:bg-sky-950 dark:text-sky-300 dark:ring-sky-900">
-          Fastest
+          {t("Fastest")}
         </span>
       )}
     </>

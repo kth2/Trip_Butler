@@ -1,3 +1,4 @@
+import { t } from "../lib/i18n";
 import { useState } from "react";
 import { COMMON_AIRLINES, airlineName, searchAirlines } from "../lib/airlines";
 
@@ -37,7 +38,7 @@ export function AirlinePicker({
               type="button"
               className={`rounded-full px-3 py-1 text-sm font-medium ${chip}`}
               onClick={() => onChange(value.filter((x) => x !== c))}
-              aria-label={`Remove ${airlineName(c)}`}
+              aria-label={t("Remove {name}", { name: airlineName(c) })}
             >
               {airlineName(c)} <span className="opacity-60">({c})</span> ×
             </button>
@@ -46,7 +47,7 @@ export function AirlinePicker({
       )}
       <input
         className="input"
-        placeholder="Type an airline, e.g. AirAsia or MH"
+        placeholder={t("Type an airline, e.g. AirAsia or MH")}
         value={q}
         autoComplete="off"
         onFocus={() => setOpen(true)}
@@ -76,7 +77,7 @@ export function AirlinePicker({
 /** "Only AirAsia, Malaysia Airlines · Never Firefly", or null when there is no limit. */
 export function airlineRuleText(only: string[] | null | undefined, blocked: string[] | null | undefined): string | null {
   const parts = [];
-  if (only?.length) parts.push(`Only ${only.map(airlineName).join(", ")}`);
-  if (blocked?.length) parts.push(`Never ${blocked.map(airlineName).join(", ")}`);
+  if (only?.length) parts.push(t("Only {list}", { list: only.map(airlineName).join(", ") }));
+  if (blocked?.length) parts.push(t("Never {list}", { list: blocked.map(airlineName).join(", ") }));
   return parts.length ? parts.join(" · ") : null;
 }

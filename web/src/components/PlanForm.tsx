@@ -1,7 +1,8 @@
 import { t, tn } from "../lib/i18n";
 import { useEffect, useState } from "react";
 import { nameKey } from "../lib/booking";
-import { arrangeDays, cityGuide, datesBetween, findPlaces, geocode, KINDS, pointFromText, type Point } from "../lib/planner";
+import { addPopularity, guidePlaces } from "../lib/guidebook";
+import { arrangeDays, cityGuide, datesBetween, findPlaces, geocode, KINDS, mergePlaces, pointFromText, STYLE_KEYS, STYLES, type Point, type Style } from "../lib/planner";
 import { capacityFromWindows, dayWindows, planDatesFromFlight, type TripFlight } from "../lib/stay";
 import { must, supabase } from "../lib/supabase";
 import type { BestCurrent, HotelBest, HotelProfile, HotelWatch, Preferences, TripPlan, Watch } from "../lib/types";
@@ -25,6 +26,7 @@ interface Form {
   stops_per_day: string;
   radius_km: string;
   kinds: string[] | null; // null = Settings
+  style: Style;
 }
 
 /** Build a plan: find the base on the map, the places around it, a short guide, then spread places over the days. */
@@ -36,6 +38,7 @@ export async function buildPlan(
   progress: (msg: string) => void,
   flight?: TripFlight,
   prefs?: Preferences | null,
+  style: Style = "classic",
 ): Promise<Partial<TripPlan> & { note: string | null }> {
   let base = f.base_point;
   let baseName = f.base_name;
@@ -57,8 +60,13 @@ export async function buildPlan(
     base = g;
     if (!baseName || note) baseName = t("{city} centre", { city: f.city });
   }
-  progress(t("Looking for places to visit nearby…"));
-  const places = await findPlaces(base, radiusKm, kinds);
+  progress(t("Looking for must-sees, day trips and places nearby…"));
+  const [near, listed] = await Promise.allSettled([findPlaces(base, radiusKm, kinds), guidePlaces(f.city, base, kinds)]);
+  if (near.status === "rejected" && (listed.status === "rejected" || !listed.value.places.length)) throw near.reason;
+  progress(t("Ranking places by how well known they are…"));
+  const places = (
+    await addPopularity(mergePlaces(listed.status === "fulfilled" ? listed.value.places : [], near.status === "fulfilled" ? near.value : []))
+  ).slice(0, 100);
   progress(t("Getting a short guide…"));
   const guide = await cityGuide(f.city).catch(() => null);
   const dates = datesBetween(f.start_date, f.end_date);
@@ -68,7 +76,8 @@ export async function buildPlan(
     base_lon: base.lon,
     places,
     guide,
-    days: arrangeDays(base, places, dates, perDay, flight && prefs ? capacityFromWindows(dayWindows(dates, flight, prefs), perDay, prefs) : undefined),
+    style,
+    days: arrangeDays(base, places, dates, perDay, flight && prefs ? capacityFromWindows(dayWindows(dates, flight, prefs), perDay, prefs) : undefined, style),
     note,
   };
 }
@@ -112,6 +121,7 @@ export function PlanForm({
     stops_per_day: plan?.stops_per_day ? String(plan.stops_per_day) : "",
     radius_km: plan?.radius_km ? String(plan.radius_km) : "",
     kinds: plan?.kinds ?? null,
+    style: plan?.style ?? "classic",
   }));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -201,6 +211,7 @@ export function PlanForm({
       stops_per_day: f.stops_per_day ? Number(f.stops_per_day) : null,
       radius_km: f.radius_km ? Number(f.radius_km) : null,
       kinds: f.kinds,
+      style: f.style,
       updated_at: new Date().toISOString(),
     };
     const unchanged =
@@ -217,7 +228,25 @@ export function PlanForm({
     setBusy(t("Saving…"));
     try {
       if (plan && unchanged) {
-        must(await supabase().from("trip_plans").update(row).eq("id", plan.id));
+        // Only the style changed: arrange the same places again.
+        const restyle =
+          (plan.style ?? "classic") !== f.style && plan.base_lat !== null && plan.base_lon !== null
+            ? {
+                days: arrangeDays(
+                  { lat: plan.base_lat, lon: plan.base_lon },
+                  plan.places ?? [],
+                  datesBetween(plan.start_date, plan.end_date),
+                  perDay,
+                  flight && prefs ? capacityFromWindows(dayWindows(datesBetween(plan.start_date, plan.end_date), flight, prefs), perDay, prefs) : undefined,
+                  f.style,
+                ),
+              }
+            : {};
+        if (restyle.days && !confirm(t("Arrange the days again in the new style? Changes you made to the days are replaced."))) {
+          setBusy(null);
+          return;
+        }
+        must(await supabase().from("trip_plans").update({ ...row, ...restyle }).eq("id", plan.id));
         onSaved(plan.id, null);
         return;
       }
@@ -229,6 +258,7 @@ export function PlanForm({
         setBusy,
         flight,
         prefs,
+        f.style,
       );
       const { note, ...fields } = built;
       // Remember where the hotel is, so the next plan doesn't look it up again.
@@ -248,7 +278,10 @@ export function PlanForm({
 
   return (
     <div className="space-y-3">
-      <Section title={plan ? t("Edit plan") : t("Plan the days")} note={t("Places come from OpenStreetMap around your hotel, grouped into days by area. You can change everything after.")}>
+      <Section
+        title={plan ? t("Edit plan") : t("Plan the days")}
+        note={t("Must-sees and day trips come from the Wikivoyage guide, places nearby from OpenStreetMap and Wikipedia, best known first. Days are grouped by area. You can change everything after.")}
+      >
         <Field label={t("City or area")}>
           <input className="input" placeholder={t("e.g. Taichung")} value={f.city} onChange={(e) => set("city", e.target.value)} />
         </Field>
@@ -297,7 +330,7 @@ export function PlanForm({
               ))}
             </select>
           </Field>
-          <Field label={t("How far to look")}>
+          <Field label={t("How far to look")} hint={t("Nearby places. Must-sees and day trips farther out are added anyway.")}>
             <select className="input" value={f.radius_km} onChange={(e) => set("radius_km", e.target.value)}>
               <option value="">{t("My default ({n})", { n: `${prefs?.plan_radius_km ?? 8} km` })}</option>
               {[3, 5, 8, 12, 20, 35].map((n) => (
@@ -308,6 +341,20 @@ export function PlanForm({
             </select>
           </Field>
         </div>
+        <Field label={t("Style")} hint={t(STYLES[f.style].note)}>
+          <div className="flex flex-wrap gap-2">
+            {STYLE_KEYS.map((k) => (
+              <button
+                key={k}
+                type="button"
+                className={`chip ${f.style === k ? "bg-brand-700 text-white ring-brand-700" : "ring-slate-200 dark:ring-slate-700"}`}
+                onClick={() => set("style", k)}
+              >
+                {t(STYLES[k].label)}
+              </button>
+            ))}
+          </div>
+        </Field>
         <Field label={t("Kinds of places")} hint={f.kinds ? undefined : t("Following Settings. Tap to choose for this plan.")}>
           <div className="flex flex-wrap gap-2">
             {Object.entries(KINDS).map(([k, v]) => {

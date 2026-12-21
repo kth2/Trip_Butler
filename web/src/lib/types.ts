@@ -1,5 +1,5 @@
 import type { BookingSite } from "./booking";
-import type { Guide, Place, PlanDay } from "./planner";
+import type { Guide, Place, PlanDay, Style } from "./planner";
 export type { TripFlight } from "./stay";
 
 export type Cabin = "economy" | "premium_economy" | "business" | "first";
@@ -402,6 +402,8 @@ export interface TripPlan {
   stops_per_day: number | null;
   radius_km: number | null;
   kinds: string[] | null;
+  /** How the days are arranged (planner STYLES). */
+  style?: Style | null;
   places: Place[];
   days: PlanDay[];
   guide: Guide | null;

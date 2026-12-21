@@ -24,6 +24,15 @@ export interface Place {
   website?: string | null;
   hours?: string | null;
   score: number;
+  /** Listed in the city's Wikivoyage guide. */
+  must?: boolean;
+  /** Wikipedia views in the last 30 days: how well known it is. */
+  views?: number;
+  /** One line about it, from the guide. */
+  blurb?: string | null;
+  price?: string | null;
+  /** "day": far enough out to fill a whole day. */
+  trip?: "day" | null;
 }
 
 export interface PlanItem {
@@ -36,7 +45,11 @@ export interface PlanItem {
   lon?: number | null;
   note?: string | null;
   done?: boolean;
+  /** Part of the day: a whole-day trip, or morning / afternoon / evening. */
+  slot?: Slot | null;
 }
+
+export type Slot = "day" | "morning" | "afternoon" | "evening";
 
 export interface PlanDay {
   date: string;
@@ -185,13 +198,128 @@ export function orderNearest<T extends Point>(base: Point, items: T[]): T[] {
   return out;
 }
 
-/** Spread the chosen places over the days. Each day takes the next slice of a
- * clockwise sweep around the hotel, so a day stays on one side of town. */
-export function arrangeDays(base: Point, places: Place[], dates: string[], perDay: number, fixedCaps?: number[]): PlanDay[] {
+/** Ways to arrange a stay. Every style uses the same places, ranked differently. */
+export const STYLES = {
+  classic: { label: tk("Classic must-sees"), note: tk("The best-known sights first, with a day trip on longer stays.") },
+  relaxed: { label: tk("Relaxed"), note: tk("One stop fewer a day, close to the hotel, few day trips.") },
+  culture: { label: tk("Culture and history"), note: tk("Museums, temples, old towns and historic sites first.") },
+  nature: { label: tk("Nature and outdoors"), note: tk("Parks, mountains, viewpoints and nature day trips first.") },
+} as const;
+export type Style = keyof typeof STYLES;
+export const STYLE_KEYS = Object.keys(STYLES) as Style[];
+
+const CULTURE = ["museums", "temples", "sights"];
+const NATURE = ["nature", "parks", "viewpoints", "family"];
+
+/** Farther than this from the hotel, a place takes a whole day. */
+export const DAY_TRIP_KM = 20;
+
+export function isDayTrip(p: Place): boolean {
+  return p.trip === "day" || p.dist_km > DAY_TRIP_KM;
+}
+
+/** A place's rank in a style. */
+export function styleScore(p: Place, style: Style): number {
+  let s = p.score;
+  if (style === "culture") s += CULTURE.includes(p.kind) ? 3 : -2;
+  if (style === "nature") s += NATURE.includes(p.kind) ? 3 : -2;
+  if (style === "relaxed") s += (["parks", "markets"].includes(p.kind) ? 1 : 0) - Math.min(p.dist_km, 15) * 0.2;
+  return s;
+}
+
+const DAY_TOKENS: [RegExp, number][] = [
+  [/^(su|sun|sunday|sundays)$/, 0],
+  [/^(mo|mon|monday|mondays)$/, 1],
+  [/^(tu|tue|tues|tuesday|tuesdays)$/, 2],
+  [/^(we|wed|wednesday|wednesdays)$/, 3],
+  [/^(th|thu|thur|thurs|thursday|thursdays)$/, 4],
+  [/^(fr|fri|friday|fridays)$/, 5],
+  [/^(sa|sat|saturday|saturdays)$/, 6],
+];
+function dayNum(w: string): number | null {
+  const x = w.toLowerCase().replace(/\.$/, "");
+  for (const [re, n] of DAY_TOKENS) if (re.test(x)) return n;
+  return null;
+}
+
+/** Weekdays (0 = Sunday) a place is closed, read from opening hours like
+ * "Tu-Su 09:00-17:00", "Mo off" or "closed Mondays". Empty when unknown. */
+export function closedDays(hours: string | null | undefined): number[] {
+  if (!hours) return [];
+  const h = hours.replace(/[–—]/g, "-");
+  const closed = new Set<number>();
+  // "closed (on) Mondays", "Mondays closed", "Mo off"
+  for (const m of h.matchAll(/closed\s+(?:on\s+)?(?:every\s+)?([A-Za-z]+)/gi)) {
+    const n = dayNum(m[1]);
+    if (n !== null) closed.add(n);
+  }
+  for (const m of h.matchAll(/\b([A-Za-z]+)\.?\s*:?\s*(?:off|closed)\b/gi)) {
+    const n = dayNum(m[1]);
+    if (n !== null) closed.add(n);
+  }
+  if (/closed\s+(?:on\s+)?weekends/i.test(h)) [0, 6].forEach((d) => closed.add(d));
+  if (closed.size) return [...closed].sort();
+  // Open days named as ranges: whatever isn't named is closed.
+  if (/(24\/7|daily|every ?day)/i.test(h)) return [];
+  const open = new Set<number>();
+  let named = false;
+  for (const m of h.matchAll(/\b([A-Za-z]{2,9})\.?(?:\s*-\s*([A-Za-z]{2,9})\.?)?/g)) {
+    const a = dayNum(m[1]);
+    if (a === null) continue;
+    const b = m[2] ? dayNum(m[2]) : a;
+    if (b === null) continue;
+    named = true;
+    for (let d = a, k = 0; k < 7; d = (d + 1) % 7, k++) {
+      open.add(d);
+      if (d === b) break;
+    }
+  }
+  if (!named) return [];
+  const shut = [0, 1, 2, 3, 4, 5, 6].filter((d) => !open.has(d));
+  return shut.length <= 3 ? shut : [];
+}
+
+function weekdayOf(date: string): number {
+  return new Date(`${date.slice(0, 10)}T00:00:00Z`).getUTCDay();
+}
+
+/** Spread the chosen places over the days in a style.
+ *
+ * Longer stays get whole-day trips to famous places farther out (a guide's
+ * "Go next", or anything over 20 km away) on full days. The rest are swept
+ * around the hotel like a clock hand, so each day covers one side of town,
+ * then swapped between days so nothing lands on its closing day, visited
+ * nearest first with night markets last. */
+export function arrangeDays(base: Point, places: Place[], dates: string[], perDay: number, fixedCaps?: number[], style: Style = "classic"): PlanDay[] {
   // Stops per day: from the hours the flights leave free when known, else half on the first and last day.
-  const caps = fixedCaps && fixedCaps.length === dates.length ? fixedCaps : dayCapacity(dates.length, perDay);
-  const total = caps.reduce((a, b) => a + b, 0);
-  const chosen = places.slice(0, total);
+  const given = fixedCaps && fixedCaps.length === dates.length ? fixedCaps : dayCapacity(dates.length, perDay);
+  const caps = style === "relaxed" ? given.map((c) => (c >= 3 ? c - 1 : c)) : [...given];
+  const ranked = [...places].sort((a, b) => styleScore(b, style) - styleScore(a, style) || a.dist_km - b.dist_km);
+  const days: PlanDay[] = dates.map((date) => ({ date, items: [] }));
+
+  // Whole-day trips on full days, spread out across the stay.
+  const full = given.map((c, d) => (c >= Math.max(2, Math.ceil(perDay * 0.75)) && (dates.length < 3 || (d > 0 && d < dates.length - 1)) ? d : -1)).filter((d) => d >= 0);
+  const wanted = style === "relaxed" ? (full.length >= 4 ? 1 : 0) : full.length >= 2 ? Math.max(1, Math.floor(full.length / 3)) : 0;
+  const trips: Place[] = [];
+  for (const p of ranked) {
+    if (trips.length >= wanted) break;
+    if (isDayTrip(p) && !trips.some((q) => distanceKm(q, p) < 5)) trips.push(p);
+  }
+  const tripDay = new Set<number>();
+  trips.forEach((p, k) => {
+    const shut = closedDays(p.hours);
+    const want = full[Math.floor(((k + 0.5) * full.length) / trips.length)] ?? full[0];
+    const options = [...full].filter((d) => !tripDay.has(d)).sort((a, b) => Math.abs(a - want) - Math.abs(b - want));
+    const d = options.find((x) => !shut.includes(weekdayOf(dates[x]))) ?? options[0];
+    if (d === undefined) return;
+    tripDay.add(d);
+    days[d].items = [{ ...toItem(p), slot: "day" }];
+  });
+
+  // Everything else, near the hotel.
+  const cityDays = dates.map((_, d) => d).filter((d) => !tripDay.has(d));
+  const total = cityDays.reduce((n, d) => n + caps[d], 0);
+  const chosen = ranked.filter((p) => !isDayTrip(p)).slice(0, total);
   const angle = (p: Point) => Math.atan2(p.lat - base.lat, p.lon - base.lon);
   // Start the sweep at the widest gap between places, so no side of town is split in two.
   const sorted = [...chosen].sort((a, b) => angle(a) - angle(b));
@@ -210,18 +338,44 @@ export function arrangeDays(base: Point, places: Place[], dates: string[], perDa
   }
   const ring = [...sorted.slice(start), ...sorted.slice(0, start)];
   // Busy middle days take places first; arrival and departure days get the nearest leftovers.
-  const days: PlanDay[] = dates.map((date) => ({ date, items: [] }));
   let i = 0;
-  const order = dates.map((_, d) => d).sort((a, b) => caps[b] - caps[a] || a - b);
+  const order = [...cityDays].sort((a, b) => caps[b] - caps[a] || a - b);
   const slices: Record<number, Place[]> = {};
   for (const d of order) {
     slices[d] = ring.slice(i, i + caps[d]);
     i += caps[d];
   }
-  dates.forEach((_, d) => {
-    days[d].items = orderNearest(base, slices[d] ?? []).map(toItem);
-  });
+  // Nothing on its closing day: swap with a place on the nearest day that is open on both.
+  for (const d of cityDays) {
+    const wd = weekdayOf(dates[d]);
+    for (let k = 0; k < (slices[d] ?? []).length; k++) {
+      const p = slices[d][k];
+      if (!closedDays(p.hours).includes(wd)) continue;
+      const others = cityDays.filter((e) => e !== d).sort((a, b) => Math.abs(a - d) - Math.abs(b - d));
+      for (const e of others) {
+        const we = weekdayOf(dates[e]);
+        if (closedDays(p.hours).includes(we)) continue;
+        const j = (slices[e] ?? []).findIndex((q) => !closedDays(q.hours).includes(wd));
+        if (j < 0) continue;
+        [slices[d][k], slices[e][j]] = [slices[e][j], p];
+        break;
+      }
+    }
+  }
+  for (const d of cityDays) days[d].items = withSlots(orderNearest(base, slices[d] ?? []), caps[d] >= Math.max(2, Math.ceil(perDay * 0.75)));
   return days;
+}
+
+/** Night markets last, in the evening; on full days the first half is the morning. */
+export function withSlots(places: Place[], fullDay: boolean): PlanItem[] {
+  const night = (p: Place) => p.kind === "markets" && /night|夜/i.test(`${p.name} ${p.local_name ?? ""} ${p.name_zh ?? ""}`);
+  const day = places.filter((p) => !night(p));
+  const eve = places.filter(night);
+  const half = Math.ceil(day.length / 2);
+  return [
+    ...day.map((p, k) => ({ ...toItem(p), ...(fullDay ? { slot: (k < half ? "morning" : "afternoon") as Slot } : {}) })),
+    ...eve.map((p) => ({ ...toItem(p), slot: "evening" as Slot })),
+  ];
 }
 
 export function toItem(p: Place): PlanItem {
@@ -406,6 +560,11 @@ export function mergePlaces(a: Place[], b: Place[]): Place[] {
       hours: hi.hours ?? lo.hours,
       website: hi.website ?? lo.website,
       wiki: hi.wiki ?? lo.wiki,
+      must: hi.must || lo.must,
+      blurb: hi.blurb ?? lo.blurb,
+      price: hi.price ?? lo.price,
+      views: hi.views ?? lo.views,
+      trip: hi.trip ?? lo.trip,
     };
   }
   return out.sort((x, y) => y.score - x.score || x.dist_km - y.dist_km);

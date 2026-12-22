@@ -71,25 +71,25 @@ export function HotelLinks({
       <div className="flex flex-wrap gap-2">
         {links.map((l) => (
           <a key={l.name} className="chip bg-white ring-slate-200 dark:bg-slate-900 dark:ring-slate-700" href={l.url} target="_blank" rel="noreferrer">
-            {l.name} ↗
+            {l.name}
           </a>
         ))}
       </div>
       {hotel && (
-        <div className="rounded-xl bg-slate-50 p-3 text-sm dark:bg-slate-950">
+        <div className="inset">
           <div className="flex items-center justify-between gap-2">
             <span className="font-medium">{t("Official website")}</span>
             <button
-              className={`chip py-1 text-xs ${profile?.shortlisted ? "bg-amber-100 text-amber-900 ring-amber-200 dark:bg-amber-950 dark:text-amber-200 dark:ring-amber-900" : "ring-slate-200 dark:ring-slate-700"}`}
+              className={`chip py-1 text-xs ${profile?.shortlisted ? "bg-amber-100 text-amber-900 ring-amber-200 dark:bg-amber-950 dark:text-amber-200 dark:ring-amber-900" : "bg-white ring-slate-200 dark:bg-slate-900 dark:ring-slate-700"}`}
               disabled={busy}
               onClick={() => save({ shortlisted: !profile?.shortlisted })}
             >
-              {profile?.shortlisted ? `★ ${t("Shortlisted")}` : `☆ ${t("Shortlist")}`}
+              {profile?.shortlisted ? t("Shortlisted") : t("Shortlist")}
             </button>
           </div>
           {officialFromGoogle?.url && (
-            <a className="mt-1 block underline" href={officialFromGoogle.url} target="_blank" rel="noreferrer">
-              {t("The hotel sells it on Google for {price}", { price: officialFromGoogle.price })} ↗
+            <a className="link mt-1 block" href={officialFromGoogle.url} target="_blank" rel="noreferrer">
+              {t("The hotel sells it on Google for {price}", { price: officialFromGoogle.price })}
             </a>
           )}
           {editing ? (
@@ -107,8 +107,8 @@ export function HotelLinks({
             </div>
           ) : profile?.official_url ? (
             <div className="mt-1 flex items-center justify-between gap-2">
-              <a className="truncate underline" href={profile.official_url} target="_blank" rel="noreferrer">
-                {profile.official_url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")} ↗
+              <a className="link truncate" href={profile.official_url} target="_blank" rel="noreferrer">
+                {profile.official_url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}
               </a>
               <button className="hint shrink-0 underline" onClick={() => { setUrl(profile?.official_url ?? ""); setEditing(true); }}>
                 {t("Change")}
@@ -116,10 +116,10 @@ export function HotelLinks({
             </div>
           ) : (
             <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
-              <a className="underline" href={officialSiteSearch(hotel, stay.city)} target="_blank" rel="noreferrer">
-                {t("Find official site ↗")}
+              <a className="link py-1" href={officialSiteSearch(hotel, stay.city)} target="_blank" rel="noreferrer">
+                {t("Find official site")}
               </a>
-              <button className="underline" onClick={() => { setUrl(profile?.official_url ?? ""); setEditing(true); }}>
+              <button className="link py-1" onClick={() => { setUrl(profile?.official_url ?? ""); setEditing(true); }}>
                 {t("Save its link")}
               </button>
             </div>

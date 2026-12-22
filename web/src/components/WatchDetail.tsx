@@ -2,17 +2,20 @@ import { useEffect, useState } from "react";
 import { searchActive, searchPending, startCollector } from "../lib/collector";
 import { airlinesLabel, day, duration, money, nightsBetween, stopsLabel, tripDates } from "../lib/format";
 import { must, supabase } from "../lib/supabase";
-import type { BestByStops, BestCurrent, DailyPrice, HotelBest, HotelWatch, Observation, Preferences, Watch } from "../lib/types";
+import type { BestByStops, BestCurrent, DailyPrice, HotelBest, HotelWatch, Observation, Preferences, TripFlight, TripPlan, Watch } from "../lib/types";
 import { hotelLabel, hotelPrice, stayDates } from "./HotelDetail";
 import { PriceChart } from "./PriceChart";
 import { airlineRuleText } from "./AirlinePicker";
-import { group, routeLabel } from "./Radar";
+import { countdown, group, routeLabel, tripTitle, tripWhen } from "../lib/trip";
+import { Icon } from "./icons";
+import { Hero, useCityPhoto } from "./Photo";
+import { askConfirm, askText } from "./Sheet";
 import { SearchProgressBar } from "./SearchProgressBar";
 import { allowedKinds, fareStopsText, groupFares, stopChoices, tradeOff } from "../lib/stops";
-import { ChoiceTags, ErrorBox, Section, Spinner, VerdictBadge } from "./ui";
+import { AirlineTile, ChoiceTags, ErrorBox, Pill, PriceGauge, Reasons, RowButton, RowGroup, Section, Spinner, VerdictBadge } from "./ui";
 import { getLang, t, tn } from "../lib/i18n";
 import { withSiteLanguage } from "../lib/booking";
-import { cityOf, placeName } from "../lib/names";
+import { placeName } from "../lib/names";
 import { reasonText } from "../lib/reasons";
 
 /** A Google Flights link that opens in the app's language. */
@@ -28,13 +31,15 @@ export function WatchDetail({
   onDeleted,
   hotels = [],
   hotelBest = [],
-  onAddHotel,
+  plan,
+  flight,
   note = null,
 }: {
+  plan?: TripPlan;
+  flight?: TripFlight;
   note?: string | null;
   hotels?: HotelWatch[];
   hotelBest?: HotelBest[];
-  onAddHotel?: () => void;
   watch: Watch;
   best: BestCurrent | undefined;
   byStops?: BestByStops[];
@@ -48,6 +53,7 @@ export function WatchDetail({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [startNote, setStartNote] = useState<string | null>(note);
+  const photo = useCityPhoto({ code: watch.destination });
   const pending = searchPending(watch);
   const choices = stopChoices(byStops);
   const choiceNote = tradeOff(choices);
@@ -99,7 +105,7 @@ export function WatchDetail({
   };
 
   const remove = async () => {
-    if (!confirm(t("Remove this route? Prices already collected are kept."))) return;
+    if (!(await askConfirm({ title: t("Remove this trip?"), body: t("I stop checking its fares. Prices already collected are kept."), yes: t("Remove"), danger: true }))) return;
     setBusy(true);
     try {
       must(await supabase().from("watches").delete().eq("id", watch.id));
@@ -117,7 +123,14 @@ export function WatchDetail({
   };
 
   const markBooked = async () => {
-    const paid = prompt(t("Booked! What did you pay in RM? (optional, leave empty to skip)"), best ? String(Math.round(best.seller_price ?? best.price)) : "");
+    const paid = await askText({
+      title: t("Booked! What did you pay?"),
+      body: t("For everyone together. Leave it empty if you'd rather not say. I stop checking fares for this trip."),
+      yes: t("Mark as booked"),
+      prefix: "RM",
+      numeric: true,
+      value: best ? String(Math.round(best.seller_price ?? best.price)) : "",
+    });
     if (paid === null) return;
     const n = Number(paid.replace(/[^\d.]/g, ""));
     await update({
@@ -146,77 +159,136 @@ export function WatchDetail({
     }
   };
 
+  const people = group(watch, prefs);
+  const rule = airlineRuleText(watch.airlines_only ?? prefs?.airlines_only, watch.airlines_blocked ?? prefs?.airlines_blocked);
+  const title = tripTitle(watch);
+  const left = watch.booked_at && flight?.booked ? countdown(flight.depart_date) : null;
+
   return (
-    <div className="space-y-3">
-      <div className="card">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-bold">{routeLabel(watch, prefs)}</h1>
-            <p className="hint">
-              {cityOf(watch.destination) ? `${cityOf(watch.destination)} · ` : ""}
-              {watch.name ? `${watch.name} · ` : ""}
-              {watch.trip_type === "one_way" ? t("One way") : t("Return")} ·{" "}
-              {watch.depart_from ? t("{from} to {to}", { from: day(watch.depart_from), to: day(watch.depart_to) }) : t("rolling window")}
-            </p>
-            {(() => {
-              const rule = airlineRuleText(watch.airlines_only ?? prefs?.airlines_only, watch.airlines_blocked ?? prefs?.airlines_blocked);
-              return rule ? <p className="hint">{t("Airlines: {rule}", { rule })}</p> : null;
-            })()}
-            {watch.target_price_myr ? <p className="hint">{t("Alert at {price} or less", { price: money(watch.target_price_myr) })}</p> : null}
-          </div>
-          {best && <VerdictBadge verdict={best.verdict} confidence={best.confidence} />}
-        </div>
-        {best && (
-          <div className="mt-4">
-            <div className="text-3xl font-bold">{money(best.price, best.currency)}</div>
-            {(() => {
-              const g = group(watch, prefs);
-              if (g.people < 2) return null;
-              return (
-                <div className="hint">
-                  {t("Total for {group}", { group: g.label })}
-                  {g.seats ? ` · ${t("{price} each", { price: money(Number(best.price) / g.seats, best.currency) })}` : ""}
-                </div>
-              );
-            })()}
-            <div className="hint">
-              {tripDates(best.depart_date, best.return_date)}
-              {best.return_date && ` · ${tn(nightsBetween(best.depart_date, best.return_date) ?? 0, "{n} night", "{n} nights")}`} ·{" "}
-              {stopsLabel(best.stops)} · {duration(best.duration_minutes)}
-            </div>
-            <div className="mt-1 font-medium">
-              {airlinesLabel(best)}
-              {best.flight_numbers?.length ? <span className="hint font-normal"> · {best.flight_numbers.join(", ")}</span> : null}
-            </div>
-            {best.reasons && best.reasons.length > 0 && (
-              <ul className="mt-3 space-y-1 rounded-xl bg-slate-50 p-3 text-sm dark:bg-slate-950">
-                {best.reasons.map((r, i) => (
-                  <li key={i}>• {reasonText(r)}</li>
-                ))}
-              </ul>
-            )}
-            <BuyLinks f={best} />
-          </div>
-        )}
+    <div className="space-y-4">
+      <Hero
+        photo={photo}
+        title={title}
+        sub={[watch.name && watch.name !== title ? watch.name : null, tripWhen(watch, best, flight)].filter(Boolean).join(" · ")}
+        badge={
+          watch.booked_at ? (
+            <Pill className="bg-brand-700 text-white">
+              <Icon name="check" className="h-4 w-4" />
+              {left ?? t("Booked")}
+            </Pill>
+          ) : !watch.active ? (
+            <Pill className="bg-white/90 text-slate-700">{t("Paused")}</Pill>
+          ) : best ? (
+            <VerdictBadge verdict={best.verdict} />
+          ) : null
+        }
+      />
+      <div className="card relative -mt-10">
         {watch.booked_at && (
-          <p className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">
+          <p className="mb-4 rounded-2xl bg-brand-50 p-3 text-sm text-brand-900 dark:bg-brand-900 dark:text-brand-50">
             {watch.booked_price
               ? t("Booked on {day} for {price}. Checks are stopped.", { day: day(watch.booked_at.slice(0, 10)), price: money(watch.booked_price) })
               : t("Booked on {day}. Checks are stopped.", { day: day(watch.booked_at.slice(0, 10)) })}
           </p>
         )}
+        {best ? (
+          <>
+            <div className="flex items-end justify-between gap-3">
+              <div>
+                <div className="text-4xl font-bold leading-none tabular-nums tracking-tight">{money(best.price, best.currency)}</div>
+                {people.people > 1 && (
+                  <div className="hint mt-1.5">
+                    {t("Total for {group}", { group: people.label })}
+                    {people.seats ? ` · ${t("{price} each", { price: money(Number(best.price) / people.seats, best.currency) })}` : ""}
+                  </div>
+                )}
+              </div>
+              {best.return_date && (
+                <span className="hint shrink-0">{tn(nightsBetween(best.depart_date, best.return_date) ?? 0, "{n} night", "{n} nights")}</span>
+              )}
+            </div>
+            {!watch.booked_at && daily && (
+              <div className="mt-4">
+                <PriceGauge price={Number(best.price)} seen={daily.map((d) => Number(d.min_price))} />
+              </div>
+            )}
+            <div className="mt-5 flex items-center gap-3">
+              <AirlineTile code={best.airlines?.[0]} />
+              <div className="min-w-0 flex-1">
+                <div className="truncate font-semibold">{airlinesLabel(best)}</div>
+                <div className="hint truncate">{best.flight_numbers?.join(", ")}</div>
+              </div>
+            </div>
+            <div className="mt-3 flex items-center gap-3" aria-label={routeLabel(watch, prefs)}>
+              <span className="text-xl font-bold tabular-nums">{best.origin}</span>
+              <span className="flex flex-1 flex-col items-center">
+                <span className="hint text-xs">{duration(best.duration_minutes)}</span>
+                <span className="my-0.5 flex w-full items-center text-slate-300 dark:text-slate-700">
+                  <span className="h-px flex-1 bg-current" />
+                  <Icon name="plane" className="mx-1.5 h-4 w-4 rotate-45 text-brand-700 dark:text-brand-500" />
+                  <span className="h-px flex-1 bg-current" />
+                </span>
+                <span className="hint text-xs">{stopsLabel(best.stops)}</span>
+              </span>
+              <span className="text-xl font-bold tabular-nums">{best.destination}</span>
+            </div>
+            {!watch.booked_at && <Reasons reasons={(best.reasons ?? []).map((r) => reasonText(r))} confidence={best.confidence} />}
+            {!watch.booked_at && <BuyLinks f={best} />}
+          </>
+        ) : (
+          !pending && <p className="text-sm">{t("No fares yet. They appear after the next check.")}</p>
+        )}
+        {pending && (
+          <div className={best ? "mt-4 border-t border-slate-100 pt-4 dark:border-slate-800" : ""}>
+            {searchActive(watch) ? (
+              <SearchProgressBar watch={watch} />
+            ) : (
+              <p className="text-sm font-medium">{t("This search is taking much longer than usual. Open this route again in a while.")}</p>
+            )}
+            {startNote && <p className="hint mt-1">{startNote}</p>}
+          </div>
+        )}
         {watch.last_status === "config_error" && watch.last_error && (
-          <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
-            {watch.last_error}
-          </p>
+          <p className="mt-3 rounded-2xl bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">{watch.last_error}</p>
         )}
       </div>
+      <ErrorBox error={error} />
+
+      <RowGroup title={t("The rest of the trip")}>
+        {hotels.map((h) => {
+          const b = hotelBest.find((x) => x.hotel_watch_id === h.id);
+          return (
+            <a key={h.id} href={`#/hotel/${h.id}`} className="row">
+              <Icon name="bed" className="h-5 w-5 text-brand-700 dark:text-brand-500" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[15px] font-medium">{b ? placeName({ name: b.hotel_name }) : hotelLabel(h)}</span>
+                <span className="hint block truncate">
+                  {stayDates(h)}
+                  {h.booked_at ? ` · ${t("booked")}` : ""}
+                </span>
+              </span>
+              <span className="shrink-0 font-bold">{b ? hotelPrice(b.total_myr, b.price_total, b.currency) : "–"}</span>
+            </a>
+          );
+        })}
+        <RowButton
+          icon={hotels.length ? "plus" : "bed"}
+          label={hotels.length ? t("Compare another hotel") : t("Find a hotel")}
+          value={hotels.length ? null : t("For the same dates as your flight")}
+          href={`#/hotel/new?trip=${watch.id}`}
+        />
+        {plan ? (
+          <RowButton icon="map" label={t("Day plan")} value={tn((plan.days ?? []).length, "{n} day", "{n} days")} href={`#/plan/${plan.id}`} />
+        ) : (
+          <RowButton icon="map" label={t("Plan the days")} value={t("Sights and day trips, grouped by area")} href={`#/plan/new?trip=${watch.id}`} />
+        )}
+      </RowGroup>
 
       {choices.length > 0 && (
         <Section title={t("Cheaper or faster?")} note={choiceNote ?? t("The cheapest fare of each kind from the last check.")}>
           <div className="space-y-3">
             {choices.map((c) => (
-              <div key={c.row.leg_stops} className="rounded-xl bg-slate-50 p-3 text-sm dark:bg-slate-950">
+              <div key={c.row.leg_stops} className="inset">
                 <div className="flex items-center gap-2">
                   <span className="font-semibold">{c.label}</span>
                   <ChoiceTags cheapest={c.cheapest} fastest={c.fastest} />
@@ -231,7 +303,7 @@ export function WatchDetail({
                   {c.row.flight_numbers?.length ? <span className="hint"> · {c.row.flight_numbers.join(", ")}</span> : null}
                 </div>
                 {(c.row.booking_url || c.row.verify_url) && (
-                  <a className="mt-1 inline-block font-medium text-brand-600 underline" href={gf(c.row.booking_url ?? c.row.verify_url)} target="_blank" rel="noreferrer">
+                  <a className="link mt-1 inline-block py-1" href={gf(c.row.booking_url ?? c.row.verify_url)} target="_blank" rel="noreferrer">
                     {t("Open on Google Flights")}
                   </a>
                 )}
@@ -241,41 +313,7 @@ export function WatchDetail({
         </Section>
       )}
 
-      {pending && (
-        <div className="card text-sm">
-          {searchActive(watch) ? (
-            <SearchProgressBar watch={watch} />
-          ) : (
-            <p className="font-medium">{t("This search is taking much longer than usual. Open this route again in a while.")}</p>
-          )}
-          {startNote && <p className="hint mt-1">{startNote}</p>}
-        </div>
-      )}
-
-      <Section title={t("Hotels for this trip")} note={t("Watched with the same alerts until you book.")}>
-        {hotels.map((h) => {
-          const b = hotelBest.find((x) => x.hotel_watch_id === h.id);
-          return (
-            <a key={h.id} href={`#/hotel/${h.id}`} className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 p-3 text-sm dark:bg-slate-950">
-              <span className="min-w-0">
-                <span className="block truncate font-medium">{b ? placeName({ name: b.hotel_name }) : hotelLabel(h)}</span>
-                <span className="hint block truncate">{stayDates(h)}{h.booked_at ? ` · ${t("booked")}` : ""}</span>
-              </span>
-              <span className="shrink-0 font-semibold">{b ? hotelPrice(b.total_myr, b.price_total, b.currency) : "–"}</span>
-            </a>
-          );
-        })}
-        {onAddHotel && (
-          <button className="btn-ghost w-full" onClick={onAddHotel}>
-            {t("Watch hotels for this trip")}
-          </button>
-        )}
-        <a className="btn-ghost w-full" href={`#/plan/new?trip=${watch.id}`}>
-          {t("Plan the days")}
-        </a>
-      </Section>
-
-      <Section title={t("Cheapest price per day")} note={t("Lowest fare found on each day the radar checked.")}>
+      <Section title={t("Cheapest price per day")} note={t("Lowest fare found on each day I checked.")}>
         {daily === null ? <Spinner /> : <PriceChart daily={daily} budget={budget} />}
       </Section>
 
@@ -335,49 +373,45 @@ export function WatchDetail({
         </Section>
       )}
 
-      <ErrorBox error={error} />
-      <div className="grid grid-cols-3 gap-2">
-        <button className="btn-ghost" onClick={onEdit} disabled={busy}>
-          {t("Edit")}
-        </button>
-        <button
-          className="btn-ghost"
+      <RowGroup title={t("Manage")}>
+        {watch.booked_at ? (
+          <RowButton
+            icon="refresh"
+            label={t("Not booked after all: watch again")}
+            disabled={busy}
+            onClick={async () => {
+              await update({ booked_at: null, booked_price: null, booked_observation_id: null, active: true, next_check_at: new Date().toISOString() });
+              await refreshHotels();
+            }}
+          />
+        ) : (
+          <RowButton icon="check" label={t("I booked this flight")} disabled={busy} onClick={markBooked} />
+        )}
+        {watch.active && <RowButton icon="search" label={t("Search now")} disabled={busy} onClick={searchNow} />}
+        <RowButton
+          icon="edit"
+          label={t("Edit dates and options")}
+          value={[
+            routeLabel(watch, prefs),
+            watch.trip_type === "one_way" ? t("One way") : t("Return"),
+            watch.target_price_myr ? t("Alert at {price} or less", { price: money(watch.target_price_myr) }) : null,
+            rule ? t("Airlines: {rule}", { rule }) : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
           disabled={busy}
-          onClick={() =>
-            update(watch.active ? { active: false } : { active: true, next_check_at: new Date().toISOString() })
-          }
-        >
-          {watch.active ? t("Pause") : t("Resume")}
-        </button>
-        <button className="btn-danger" onClick={remove} disabled={busy}>
-          {t("Remove")}
-        </button>
-      </div>
-      {watch.booked_at ? (
-        <button
-          className="btn-ghost w-full"
-          disabled={busy}
-          onClick={async () => {
-            await update({ booked_at: null, booked_price: null, booked_observation_id: null, active: true, next_check_at: new Date().toISOString() });
-            await refreshHotels();
-          }}
-        >
-          {t("Not booked after all: watch again")}
-        </button>
-      ) : (
-        <button className="btn-ghost w-full" disabled={busy} onClick={markBooked}>
-          {t("Mark as booked")}
-        </button>
-      )}
-      {watch.active && (
-        <button
-          className="btn-ghost w-full"
-          disabled={busy}
-          onClick={searchNow}
-        >
-          {t("Search now")}
-        </button>
-      )}
+          onClick={onEdit}
+        />
+        {!watch.booked_at && (
+          <RowButton
+            icon={watch.active ? "pause" : "play"}
+            label={watch.active ? t("Pause checks") : t("Resume checks")}
+            disabled={busy}
+            onClick={() => update(watch.active ? { active: false } : { active: true, next_check_at: new Date().toISOString() })}
+          />
+        )}
+        <RowButton icon="trash" label={t("Remove this trip")} danger disabled={busy} onClick={remove} />
+      </RowGroup>
     </div>
   );
 }
@@ -385,9 +419,9 @@ export function WatchDetail({
 function BuyLinks({ f }: { f: BestCurrent }) {
   const others = (f.sellers ?? []).slice(1, 4);
   return (
-    <div className="mt-3 space-y-2">
+    <div className="mt-4 space-y-2">
       {f.seller_name && (
-        <div className="rounded-xl bg-slate-50 p-3 text-sm dark:bg-slate-950">
+        <div className="inset">
           <div>
             {t("Cheapest seller:")} <span className="font-semibold">{f.seller_name}</span>
             {f.seller_is_airline ? ` ${t("(the airline)")}` : ""}

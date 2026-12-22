@@ -111,3 +111,34 @@ export function rowFromForm(f: WatchFormState): Partial<Watch> {
     airlines_blocked: f.airlines_custom ? f.airlines_blocked : null,
   };
 }
+
+export interface MonthChoice {
+  from: string;
+  to: string;
+  /** 1 to 12. */
+  month: number;
+  /** "Mar" */
+  en: string;
+}
+
+/** The next months as one-tap departure windows. This month starts tomorrow,
+ * and is left out when fewer than 5 days of it remain. */
+export function monthChoices(count = 6, now: Date = new Date()): MonthChoice[] {
+  const iso = (y: number, m: number, d: number) => new Date(Date.UTC(y, m, d)).toISOString().slice(0, 10);
+  const y = now.getFullYear();
+  const m = now.getMonth();
+  const out: MonthChoice[] = [];
+  for (let i = 0; out.length < count; i++) {
+    const last = new Date(Date.UTC(y, m + i + 1, 0)).getUTCDate();
+    const first = i === 0 ? now.getDate() + 1 : 1;
+    if (last - first < 4) continue;
+    const at = new Date(Date.UTC(y, m + i, 1));
+    out.push({
+      from: iso(y, m + i, first),
+      to: iso(y, m + i, last),
+      month: at.getUTCMonth() + 1,
+      en: at.toLocaleDateString("en", { month: "short", timeZone: "UTC" }),
+    });
+  }
+  return out;
+}

@@ -8,8 +8,9 @@ import { must, supabase } from "../lib/supabase";
 import type { BestCurrent, HotelBest, HotelProfile, HotelWatch, Preferences, TripPlan, Watch } from "../lib/types";
 import { cityFor } from "./HotelForm";
 import { saveProfile } from "./HotelLinks";
-import { routeLabel } from "./Radar";
-import { ErrorBox, Field, Section } from "./ui";
+import { routeLabel } from "../lib/trip";
+import { askConfirm } from "./Sheet";
+import { BottomBar, Chip, ErrorBox, ButtonGroup, Field, Section } from "./ui";
 
 const CENTRE = "__centre__";
 const OTHER = "__other__";
@@ -224,7 +225,7 @@ export function PlanForm({
       JSON.stringify(plan.kinds ?? null) === JSON.stringify(row.kinds) &&
       f.base !== OTHER &&
       (f.base === CENTRE ? !plan.base_name || plan.base_name.endsWith(" centre") : plan.base_name === f.base);
-    if (plan && !unchanged && !confirm(t("This finds places again and rearranges the days. Changes you made to the days are replaced. Go ahead?"))) return;
+    if (plan && !unchanged && !(await askConfirm({ title: t("Find places again?"), body: t("The days are arranged from scratch. Changes you made to them are replaced."), yes: t("Go ahead") }))) return;
     setBusy(t("Saving…"));
     try {
       if (plan && unchanged) {
@@ -242,7 +243,7 @@ export function PlanForm({
                 ),
               }
             : {};
-        if (restyle.days && !confirm(t("Arrange the days again in the new style? Changes you made to the days are replaced."))) {
+        if (restyle.days && !(await askConfirm({ title: t("Arrange the days in this style?"), body: t("Changes you made to the days are replaced."), yes: t("Rearrange") }))) {
           setBusy(null);
           return;
         }
@@ -277,7 +278,7 @@ export function PlanForm({
   };
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
       <Section
         title={plan ? t("Edit plan") : t("Plan the days")}
         note={t("Must-sees and day trips come from the Wikivoyage guide, places nearby from OpenStreetMap and Wikipedia, best known first. Days are grouped by area. You can change everything after.")}
@@ -319,6 +320,17 @@ export function PlanForm({
             <input className="input" placeholder={t("e.g. Star Hostel Taichung Parklane")} value={f.other} onChange={(e) => set("other", e.target.value)} />
           </Field>
         )}
+      </Section>
+      <Section title={t("How you like to travel")}>
+        <ButtonGroup label={t("Style")} hint={t(STYLES[f.style].note)}>
+          <div className="flex flex-wrap gap-2">
+            {STYLE_KEYS.map((k) => (
+              <Chip key={k} on={f.style === k} onClick={() => set("style", k)}>
+                {t(STYLES[k].label)}
+              </Chip>
+            ))}
+          </div>
+        </ButtonGroup>
         <div className="grid grid-cols-2 gap-3">
           <Field label={t("Places a day")} hint={t("Arrival and departure days get half.")}>
             <select className="input" value={f.stops_per_day} onChange={(e) => set("stops_per_day", e.target.value)}>
@@ -341,37 +353,18 @@ export function PlanForm({
             </select>
           </Field>
         </div>
-        <Field label={t("Style")} hint={t(STYLES[f.style].note)}>
-          <div className="flex flex-wrap gap-2">
-            {STYLE_KEYS.map((k) => (
-              <button
-                key={k}
-                type="button"
-                className={`chip ${f.style === k ? "bg-brand-700 text-white ring-brand-700" : "ring-slate-200 dark:ring-slate-700"}`}
-                onClick={() => set("style", k)}
-              >
-                {t(STYLES[k].label)}
-              </button>
-            ))}
-          </div>
-        </Field>
-        <Field label={t("Kinds of places")} hint={f.kinds ? undefined : t("Following Settings. Tap to choose for this plan.")}>
+        <ButtonGroup label={t("Kinds of places")} hint={f.kinds ? undefined : t("Following Settings. Tap to choose for this plan.")}>
           <div className="flex flex-wrap gap-2">
             {Object.entries(KINDS).map(([k, v]) => {
               const on = kinds.includes(k);
               return (
-                <button
-                  key={k}
-                  type="button"
-                  className={`chip ${on ? "bg-brand-700 text-white ring-brand-700" : "ring-slate-200 dark:ring-slate-700"}`}
-                  onClick={() => set("kinds", on ? kinds.filter((x) => x !== k) : [...kinds, k])}
-                >
+                <Chip key={k} on={on} onClick={() => set("kinds", on ? kinds.filter((x) => x !== k) : [...kinds, k])}>
                   {t(v.label)}
-                </button>
+                </Chip>
               );
             })}
           </div>
-        </Field>
+        </ButtonGroup>
         <div className="grid grid-cols-2 gap-3">
           <Field label={t("Name (optional)")}>
             <input className="input" placeholder={t("e.g. Taichung in March")} value={f.name} onChange={(e) => set("name", e.target.value)} />
@@ -391,14 +384,16 @@ export function PlanForm({
       </Section>
       <ErrorBox error={error} />
       {busy && <p className="hint text-center">{busy}</p>}
-      <div className="grid grid-cols-2 gap-2">
+      <BottomBar>
+        <div className="grid grid-cols-[1fr_2fr] gap-2">
         <button className="btn-ghost" onClick={onCancel} disabled={!!busy}>
           {t("Cancel")}
         </button>
         <button className="btn-primary" onClick={save} disabled={!!busy}>
           {busy ? t("Working…") : plan ? t("Save") : t("Make the plan")}
         </button>
-      </div>
+        </div>
+      </BottomBar>
     </div>
   );
 }

@@ -1,12 +1,15 @@
-import { t, tk } from "../lib/i18n";
+import { getLang, t, tk } from "../lib/i18n";
 import { useState } from "react";
 import { startCollector } from "../lib/collector";
 import { must, supabase } from "../lib/supabase";
 import type { Preferences, Watch } from "../lib/types";
-import { formFromWatch, rowFromForm, validate, type WatchFormState } from "../lib/watchForm";
+import { formFromWatch, monthChoices, rowFromForm, validate, type WatchFormState } from "../lib/watchForm";
 import { AirlinePicker, airlineRuleText } from "./AirlinePicker";
 import { AirportSearch, OriginChips, useDepartureAirports } from "./AirportPicker";
-import { ErrorBox, Field, Section, Segmented } from "./ui";
+import { Icon } from "./icons";
+import { PhotoFill, useCityPhoto } from "./Photo";
+import { cityOf } from "../lib/names";
+import { BottomBar, ButtonGroup, Chip, ErrorBox, Field, Section, Segmented, Stepper } from "./ui";
 
 const CABINS = [
   ["", tk("My default")],
@@ -46,9 +49,16 @@ export function WatchForm({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [more, setMore] = useState(false);
+  const [ownDates, setOwnDates] = useState(!!f.depart_from && !monthChoices().some((m) => m.from === f.depart_from && m.to === f.depart_to));
+  const photo = useCityPhoto({ code: f.destination || null });
   const departures = useDepartureAirports(prefs?.departure_countries);
   const set = <K extends keyof WatchFormState>(k: K, v: WatchFormState[K]) => setF((s) => ({ ...s, [k]: v }));
   const dflt = (v: unknown) => (v === null || v === undefined || v === "" ? t("flexible") : String(v));
+
+  const pickDates = (from: string, to: string) => {
+    setOwnDates(false);
+    setF((s) => ({ ...s, depart_from: from, depart_to: to }));
+  };
 
   const save = async () => {
     const problem = validate(f);
@@ -84,13 +94,18 @@ export function WatchForm({
   };
 
   return (
-    <div className="space-y-3">
-      <Section title={watch ? t("Edit route") : t("Watch a route")}>
-        <Field label={t("Where to?")}>
-          <AirportSearch value={f.destination} onChange={(v) => set("destination", v)} />
-        </Field>
-        <Field
-          label={t("From")}
+    <div className="space-y-4">
+      <Section title={t("Where to?")}>
+        {f.destination && photo && (
+          <div className="relative -mx-4 h-32 overflow-hidden">
+            <PhotoFill photo={photo} />
+            <div className="photo-shade absolute inset-0" />
+            <span className="absolute bottom-3 left-4 text-xl font-bold text-white">{cityOf(f.destination) ?? f.destination}</span>
+          </div>
+        )}
+        <AirportSearch value={f.destination} onChange={(v) => set("destination", v)} />
+        <ButtonGroup
+          label={t("Leaving from")}
           hint={
             f.origins.length
               ? t("Each selected airport is searched.")
@@ -98,7 +113,10 @@ export function WatchForm({
           }
         >
           <OriginChips airports={departures} value={f.origins} onChange={(v) => set("origins", v)} />
-        </Field>
+        </ButtonGroup>
+      </Section>
+
+      <Section title={t("When?")}>
         <Segmented
           value={f.trip_type}
           onChange={(v) => set("trip_type", v)}
@@ -107,17 +125,34 @@ export function WatchForm({
             { value: "one_way", label: t("One way") },
           ]}
         />
-        <div className="grid grid-cols-2 gap-3">
-          <Field label={t("Leave from")}>
-            <input className="input" type="date" value={f.depart_from} onChange={(e) => set("depart_from", e.target.value)} />
-          </Field>
-          <Field label={t("Leave by")}>
-            <input className="input" type="date" value={f.depart_to} onChange={(e) => set("depart_to", e.target.value)} />
-          </Field>
-        </div>
-        <p className="hint -mt-2">
-          {t("Leave both empty to watch a rolling window ({from} to {to} days ahead).", { from: prefs?.window_start_days ?? 14, to: prefs?.window_end_days ?? 120 })}
-        </p>
+        <ButtonGroup
+          label={t("Leave in")}
+          hint={!ownDates && !f.depart_from ? t("Any day from {from} to {to} days ahead, whichever is cheapest.", { from: prefs?.window_start_days ?? 14, to: prefs?.window_end_days ?? 120 }) : undefined}
+        >
+          <div className="flex flex-wrap gap-2">
+            <Chip on={!ownDates && !f.depart_from && !f.depart_to} onClick={() => pickDates("", "")}>
+              {t("Any time")}
+            </Chip>
+            {monthChoices().map((m) => (
+              <Chip key={m.from} on={!ownDates && f.depart_from === m.from && f.depart_to === m.to} onClick={() => pickDates(m.from, m.to)}>
+                {getLang() === "en" ? m.en : t("{n} (month)", { n: m.month })}
+              </Chip>
+            ))}
+            <Chip on={ownDates} onClick={() => setOwnDates(true)}>
+              {t("Exact dates")}
+            </Chip>
+          </div>
+        </ButtonGroup>
+        {ownDates && (
+          <div className="grid grid-cols-2 gap-3">
+            <Field label={t("Leave from")}>
+              <input className="input" type="date" value={f.depart_from} onChange={(e) => set("depart_from", e.target.value)} />
+            </Field>
+            <Field label={t("Leave by")}>
+              <input className="input" type="date" value={f.depart_to} onChange={(e) => set("depart_to", e.target.value)} />
+            </Field>
+          </div>
+        )}
         {f.trip_type === "round_trip" && (
           <div className="grid grid-cols-2 gap-3">
             <Field label={t("Shortest trip (nights)")}>
@@ -140,56 +175,52 @@ export function WatchForm({
             </Field>
           </div>
         )}
-        <Field label={t("Budget for this trip (RM)")} hint={t("Empty follows your default. Only a Buy within budget sends an alert.")}>
+      </Section>
+
+      <Section title={t("What price makes you happy?")} note={t("In RM, for everyone together. You can leave both empty.")}>
+        <Field label={t("Tell me at or under")} hint={t("I message you straight away when a fare gets here, even on the first search.")}>
           <input
-            className="input"
-            inputMode="decimal"
-            placeholder={prefs?.budget_myr ? String(prefs.budget_myr) : t("flexible")}
-            value={f.budget_myr}
-            onChange={(e) => set("budget_myr", e.target.value.replace(/[^\d.]/g, ""))}
-          />
-        </Field>
-        <Field
-          label={t("Alert me at (RM, optional)")}
-          hint={t("Your buy price for the whole group. When a fare is at or under it you get a Buy alert on your phone straight away, even on the first search.")}
-        >
-          <input
-            className="input"
+            className="input text-lg font-semibold"
             inputMode="decimal"
             placeholder={t("e.g. 1200")}
             value={f.target_price_myr}
             onChange={(e) => set("target_price_myr", e.target.value.replace(/[^\d.]/g, ""))}
           />
         </Field>
-        <Field label={t("Name (optional)")}>
-          <input className="input" placeholder={t("e.g. Tokyo sakura")} value={f.name} onChange={(e) => set("name", e.target.value)} />
+        <Field label={t("Never more than")} hint={t("Your budget. Without a target price, I message you when a fare is unusually low and within this.")}>
+          <input
+            className="input text-lg font-semibold"
+            inputMode="decimal"
+            placeholder={prefs?.budget_myr ? String(prefs.budget_myr) : t("flexible")}
+            value={f.budget_myr}
+            onChange={(e) => set("budget_myr", e.target.value.replace(/[^\d.]/g, ""))}
+          />
         </Field>
       </Section>
 
-      <button type="button" className="hint w-full py-1 underline" onClick={() => setMore(!more)}>
-        {more ? t("Hide travellers, cabin, bags, airlines and check interval") : t("Show travellers, cabin, bags, airlines and check interval")}
-      </button>
+      <div className="card overflow-hidden p-0">
+        <button type="button" className="row" aria-expanded={more} onClick={() => setMore(!more)}>
+          <Icon name="people" className="h-5 w-5 text-brand-700 dark:text-brand-500" />
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-medium">{t("Travellers and options")}</span>
+            <span className="hint block">{t("Cabin, stops, bags, airlines, name")}</span>
+          </span>
+          <Icon name="down" className={`h-4 w-4 text-slate-400 transition ${more ? "rotate-180" : ""}`} />
+        </button>
+      </div>
 
       {more && (
-        <Section title={t("Travellers and options")} note={t("Empty fields follow your default settings.")}>
-          <div className="grid grid-cols-2 gap-3">
+        <Section title={t("Just for this trip")} note={t("Anything you don't change follows your settings.")}>
+          <div>
             {(
               [
-                ["adults", tk("Adults"), prefs?.adults],
-                ["children", tk("Children (2–11)"), prefs?.children],
-                ["infants_in_seat", tk("Infants with seat"), prefs?.infants_in_seat],
-                ["infants_on_lap", tk("Infants on lap"), prefs?.infants_on_lap],
+                ["adults", tk("Adults"), prefs?.adults, 1],
+                ["children", tk("Children (2–11)"), prefs?.children, 0],
+                ["infants_in_seat", tk("Infants with seat"), prefs?.infants_in_seat, 0],
+                ["infants_on_lap", tk("Infants on lap"), prefs?.infants_on_lap, 0],
               ] as const
-            ).map(([k, label, d]) => (
-              <Field key={k} label={t(label)}>
-                <input
-                  className="input"
-                  inputMode="numeric"
-                  placeholder={String(d ?? 0)}
-                  value={f[k]}
-                  onChange={(e) => set(k, e.target.value.replace(/\D/g, ""))}
-                />
-              </Field>
+            ).map(([k, label, d, min]) => (
+              <Stepper key={k} label={t(label)} value={f[k]} fallback={d ?? min} min={min} onChange={(v) => set(k, v === String(d ?? min) ? "" : v)} />
             ))}
           </div>
           <Field label={t("Cabin")}>
@@ -248,6 +279,9 @@ export function WatchForm({
               </Field>
             </>
           )}
+          <Field label={t("Name (optional)")}>
+            <input className="input" placeholder={t("e.g. Tokyo sakura")} value={f.name} onChange={(e) => set("name", e.target.value)} />
+          </Field>
           <Field label={t("Check prices")}>
             <select className="input" value={f.check_interval_hours} onChange={(e) => set("check_interval_hours", e.target.value)}>
               {INTERVALS.map(([v, l]) => (
@@ -262,14 +296,16 @@ export function WatchForm({
       )}
 
       <ErrorBox error={error} />
-      <div className="grid grid-cols-2 gap-2">
+      <BottomBar>
+        <div className="grid grid-cols-[1fr_2fr] gap-2">
         <button className="btn-ghost" onClick={onCancel} disabled={busy}>
           {t("Cancel")}
         </button>
         <button className="btn-primary" onClick={save} disabled={busy}>
-          {busy ? t("Saving…") : watch ? t("Save and search") : t("Search and watch")}
+          {busy ? t("Saving…") : watch ? t("Save and search") : t("Start watching")}
         </button>
-      </div>
+        </div>
+      </BottomBar>
     </div>
   );
 }

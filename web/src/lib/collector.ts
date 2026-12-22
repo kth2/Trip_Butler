@@ -13,7 +13,7 @@ export const START_MESSAGES: Record<string, string> = {
   started: tk("Searching now. Most searches take 1 to 3 minutes."),
   recently_started: tk("A search is already running. It picks this up before it finishes."),
   missing_token:
-    tk("Saved, but it can't search right away: add a GitHub token in Settings > Collector. Until then it waits for GitHub's own schedule, which can take many hours."),
+    tk("Saved, but it can't search right away: add a GitHub token in Settings > Price checks. Until then it waits for GitHub's own schedule, which can take many hours."),
   unavailable: tk("Saved. It will be searched on the next scheduled check."),
   not_owner: tk("Only the owner account can start searches."),
 };

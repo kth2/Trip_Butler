@@ -3,8 +3,8 @@ import { useEffect, useState } from "react";
 import { must, supabase } from "../lib/supabase";
 import { stayFromFlight, type TripFlight } from "../lib/stay";
 import type { BestCurrent, HotelWatch, Preferences, Watch } from "../lib/types";
-import { routeLabel } from "./Radar";
-import { ErrorBox, Field, Section } from "./ui";
+import { routeLabel } from "../lib/trip";
+import { BottomBar, ErrorBox, Field, Section } from "./ui";
 
 interface Form {
   city: string;
@@ -141,7 +141,7 @@ export function HotelForm({
   };
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
       <Section title={hotel ? t("Edit hotel watch") : t("Watch hotel prices")} note={t("Prices come from Google Hotels for your exact dates and guests.")}>
         <Field label={t("City or area")}>
           <input className="input" placeholder={t("e.g. Bangkok, Shinjuku, Seoul")} value={f.city} onChange={(e) => set("city", e.target.value)} />
@@ -255,14 +255,16 @@ export function HotelForm({
         </div>
       </Section>
       <ErrorBox error={error} />
-      <div className="grid grid-cols-2 gap-2">
+      <BottomBar>
+        <div className="grid grid-cols-[1fr_2fr] gap-2">
         <button className="btn-ghost" onClick={onCancel} disabled={busy}>
           {t("Cancel")}
         </button>
         <button className="btn-primary" onClick={save} disabled={busy}>
           {busy ? t("Saving…") : hotel ? t("Save") : t("Start watching")}
         </button>
-      </div>
+        </div>
+      </BottomBar>
     </div>
   );
 }

@@ -9,6 +9,24 @@ clientsClaim();
 cleanupOutdatedCaches();
 precacheAndRoute(self.__WB_MANIFEST);
 
+// Photos that come with the app are kept once seen, so trips look right offline
+// without making the first install heavy.
+const PHOTOS = "photos-v1";
+self.addEventListener("fetch", (event) => {
+  const url = new URL(event.request.url);
+  if (event.request.method !== "GET" || url.origin !== self.location.origin || !url.pathname.includes("/photos/")) return;
+  event.respondWith(
+    (async () => {
+      const cache = await caches.open(PHOTOS);
+      const hit = await cache.match(event.request);
+      if (hit) return hit;
+      const res = await fetch(event.request);
+      if (res.ok) event.waitUntil(cache.put(event.request, res.clone()));
+      return res;
+    })(),
+  );
+});
+
 self.addEventListener("push", (event) => {
   let data: { title?: string; body?: string; url?: string | null } = {};
   try {

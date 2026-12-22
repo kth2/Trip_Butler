@@ -1,12 +1,38 @@
 @import "tailwindcss";
 
+/* Figtree for prices, codes and Latin names; Chinese uses the phone's own font. */
+@font-face {
+  font-family: "Figtree Variable";
+  font-display: swap;
+  font-weight: 300 900;
+  src: url("@fontsource-variable/figtree/files/figtree-latin-wght-normal.woff2") format("woff2-variations");
+}
+
 @theme {
-  --color-brand-50: #f0fdfa;
-  --color-brand-100: #ccfbf1;
-  --color-brand-500: #14b8a6;
-  --color-brand-600: #0d9488;
-  --color-brand-700: #0f766e;
-  --color-brand-900: #134e4a;
+  --font-sans: "Figtree Variable", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, -apple-system, Roboto, sans-serif;
+  /* Rainforest green: buttons, links, the active tab. */
+  --color-brand-50: #eaf5f1;
+  --color-brand-100: #cfe8df;
+  --color-brand-500: #3fae92;
+  --color-brand-600: #14806a;
+  --color-brand-700: #0c6352;
+  --color-brand-900: #0a3a31;
+  /* Mango: the one accent, for what needs you now. */
+  --color-mango-100: #ffeec8;
+  --color-mango-400: #ffbe3d;
+  --color-mango-900: #5b3a00;
+  /* Neutrals with a touch of the same green, so photos carry the colour. */
+  --color-slate-50: #f2f5f3;
+  --color-slate-100: #e9eeeb;
+  --color-slate-200: #dbe3df;
+  --color-slate-300: #c0ccc7;
+  --color-slate-400: #8b9b95;
+  --color-slate-500: #5c6c66;
+  --color-slate-600: #45544e;
+  --color-slate-700: #33403b;
+  --color-slate-800: #24302b;
+  --color-slate-900: #18211e;
+  --color-slate-950: #0f1614;
 }
 
 :root {
@@ -21,30 +47,30 @@ body,
 
 body {
   margin: 0;
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: var(--font-sans);
   -webkit-tap-highlight-color: transparent;
-  background: #f8fafc;
-  color: #0f172a;
+  background: var(--color-slate-50);
+  color: var(--color-slate-900);
 }
 
 @media (prefers-color-scheme: dark) {
   body {
-    background: #0b1220;
-    color: #e2e8f0;
+    background: var(--color-slate-950);
+    color: #e4ebe8;
   }
 }
 
 @utility card {
-  @apply rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800;
+  @apply rounded-3xl bg-white p-4 shadow-[0_1px_2px_rgb(15_40_32/0.05),0_6px_20px_-10px_rgb(15_40_32/0.12)] dark:bg-slate-900 dark:shadow-none;
 }
 @utility input {
-  @apply w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base text-slate-900 outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:focus:ring-brand-900;
+  @apply w-full rounded-2xl border border-slate-200 bg-white px-3.5 py-3 text-base text-slate-900 outline-none focus:border-brand-600 placeholder:text-slate-400 focus:ring-2 focus:ring-brand-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:focus:ring-brand-900;
 }
 @utility label {
   @apply mb-1 block text-sm font-medium text-slate-600 dark:text-slate-400;
 }
 @utility btn {
-  @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-base font-semibold transition active:scale-[.98] disabled:opacity-50;
+  @apply inline-flex items-center justify-center gap-2 rounded-2xl px-4 py-3 text-base font-semibold transition active:scale-[.98] disabled:opacity-50;
 }
 @utility btn-primary {
   @apply btn bg-brand-700 text-white hover:bg-brand-600;
@@ -59,5 +85,59 @@ body {
   @apply inline-flex items-center whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-medium ring-1;
 }
 @utility hint {
-  @apply text-xs text-slate-500 dark:text-slate-400;
+  @apply text-[13px] leading-snug text-slate-500 dark:text-slate-400;
+}
+/* A quiet box inside a card. */
+@utility inset {
+  @apply rounded-2xl bg-slate-50 p-3 text-sm dark:bg-slate-950;
+}
+/* Tappable text. */
+@utility link {
+  @apply font-semibold text-brand-700 dark:text-brand-500;
+}
+/* A row in a list of actions or settings. */
+@utility row {
+  @apply flex w-full items-center gap-3 px-4 py-3.5 text-left active:bg-slate-50 dark:active:bg-slate-800;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-brand-600);
+  outline-offset: 2px;
+}
+
+/* Text over a photo stays readable on any picture. */
+.photo-shade {
+  background: linear-gradient(to top, rgb(6 20 16 / 0.78), rgb(6 20 16 / 0.28) 45%, rgb(6 20 16 / 0) 75%);
+}
+
+.no-bar {
+  scrollbar-width: none;
+}
+.no-bar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sheet-up {
+    animation: sheet-up 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .fade-in {
+    animation: fade-in 0.2s ease-out;
+  }
+  @keyframes sheet-up {
+    from {
+      transform: translateY(100%);
+    }
+  }
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
 }

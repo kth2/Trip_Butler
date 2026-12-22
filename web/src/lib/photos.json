@@ -1,0 +1,634 @@
+[
+ {
+  "id": "taipei",
+  "codes": [
+   "TPE",
+   "TSA"
+  ],
+  "cities": [
+   "Taipei",
+   "New Taipei"
+  ],
+  "place": "Lungshan Temple, Taipei",
+  "page": "https://commons.wikimedia.org/wiki/File:Bangka_Lungshan_Temple_07.23.jpg",
+  "by": "Supanut Arunoprayote",
+  "licence": "CC BY 4.0"
+ },
+ {
+  "id": "taichung",
+  "codes": [
+   "RMQ"
+  ],
+  "cities": [
+   "Taichung"
+  ],
+  "place": "Rainbow Village, Taichung",
+  "page": "https://commons.wikimedia.org/wiki/File:Rainbow_village.jpg",
+  "by": "Steven R. Barringer",
+  "licence": "CC BY-SA 4.0"
+ },
+ {
+  "id": "kaohsiung",
+  "codes": [
+   "KHH"
+  ],
+  "cities": [
+   "Kaohsiung"
+  ],
+  "place": "Dragon and Tiger Pagodas, Kaohsiung",
+  "page": "https://commons.wikimedia.org/wiki/File:Dragon_and_Tiger_Pagodas_02.jpg",
+  "by": "Bernard Gagnon",
+  "licence": "CC BY-SA 3.0"
+ },
+ {
+  "id": "tokyo",
+  "codes": [
+   "NRT",
+   "HND"
+  ],
+  "cities": [
+   "Tokyo"
+  ],
+  "place": "Sensō-ji, Tokyo",
+  "page": "https://commons.wikimedia.org/wiki/File:Sensoji_2023.jpg",
+  "by": "Akonnchiroll",
+  "licence": "CC0"
+ },
+ {
+  "id": "osaka",
+  "codes": [
+   "KIX",
+   "ITM"
+  ],
+  "cities": [
+   "Osaka"
+  ],
+  "place": "Osaka Castle",
+  "page": "https://commons.wikimedia.org/wiki/File:Osaka_Castle_03bs3200.jpg",
+  "by": "663highland",
+  "licence": "CC BY-SA 3.0"
+ },
+ {
+  "id": "kyoto",
+  "codes": [
+   "UKY"
+  ],
+  "cities": [
+   "Kyoto"
+  ],
+  "place": "Kinkaku-ji, Kyoto",
+  "page": "https://commons.wikimedia.org/wiki/File:Golden_Pavilion_Kinkaku-ji_water_mirror_2024.jpg",
+  "by": "Nacaru",
+  "licence": "CC BY-SA 4.0"
+ },
+ {
+  "id": "sapporo",
+  "codes": [
+   "CTS",
+   "OKD",
+   "HKD",
+   "AKJ"
+  ],
+  "cities": [
+   "Sapporo",
+   "Hokkaido"
+  ],
+  "place": "Shiretoko Goko Lakes, Hokkaido",
+  "page": "https://commons.wikimedia.org/wiki/File:140829_Ichiko_of_Shiretoko_Goko_Lakes_Hokkaido_Japan01s5.jpg",
+  "by": "663highland",
+  "licence": "CC BY-SA 3.0"
+ },
+ {
+  "id": "fukuoka",
+  "codes": [
+   "FUK"
+  ],
+  "cities": [
+   "Fukuoka"
+  ],
+  "place": "Fukuoka Tower",
+  "page": "https://commons.wikimedia.org/wiki/File:Fukuoka_Tower_Before_Sunset.jpg",
+  "by": "Steffen Flor",
+  "licence": "CC BY-SA 4.0"
+ },
+ {
+  "id": "okinawa",
+  "codes": [
+   "OKA"
+  ],
+  "cities": [
+   "Naha",
+   "Okinawa"
+  ],
+  "place": "Shuri Castle, Okinawa",
+  "page": "https://commons.wikimedia.org/wiki/File:Naha_Okinawa_Japan_Shuri-Castle-01.jpg",
+  "by": "CEphoto, Uwe Aranas",
+  "licence": "CC BY-SA 3.0"
+ },
+ {
+  "id": "nagoya",
+  "codes": [
+   "NGO"
+  ],
+  "cities": [
+   "Nagoya"
+  ],
+  "place": "Nagoya Castle",
+  "page": "https://commons.wikimedia.org/wiki/File:Burg_Nagoya_Mai_2026.jpg",
+  "by": "Fckmarcsaar",
+  "licence": "CC BY-SA 4.0"
+ },
+ {
+  "id": "seoul",
+  "codes": [
+   "ICN",
+   "GMP"
+  ],
+  "cities": [
+   "Seoul",
+   "Incheon"
+  ],
+  "place": "Gwanghwamun, Seoul",
+  "page": "https://commons.wikimedia.org/wiki/File:%EA%B4%91%ED%99%94%EB%AC%B8_%EC%9B%94%EB%8C%80.jpg",
+  "by": "서울관광 아카이브",
+  "licence": "KOGL Type 1"
+ },
+ {
+  "id": "busan",
+  "codes": [
+   "PUS"
+  ],
+  "cities": [
+   "Busan"
+  ],
+  "place": "Gamcheon Culture Village, Busan",
+  "page": "https://commons.wikimedia.org/wiki/File:Gamcheon_Houses,_2024.jpg",
+  "by": "Bl00dnFl4mes",
+  "licence": "CC BY-SA 4.0"
+ },
+ {
+  "id": "jeju",
+  "codes": [
+   "CJU"
+  ],
+  "cities": [
+   "Jeju"
+  ],
+  "place": "Seongsan Ilchulbong, Jeju",
+  "page": "https://commons.wikimedia.org/wiki/File:Seongsan_Ilchulbong_from_the_air.jpg",
+  "by": "Korea.net / Korean Culture and Information Service",
+  "licence": "CC BY-SA 2.0"
+ },
+ {
+  "id": "bangkok",
+  "codes": [
+   "BKK",
+   "DMK"
+  ],
+  "cities": [
+   "Bangkok"
+  ],
+  "place": "Wat Arun, Bangkok",
+  "page": "https://commons.wikimedia.org/wiki/File:%E0%B9%80%E0%B8%88%E0%B8%94%E0%B8%B5%E0%B8%A2%E0%B9%8C%E0%B8%9B%E0%B8%A3%E0%B8%B0%E0%B8%98%E0%B8%B2%E0%B8%99%E0%B8%97%E0%B8%A3%E0%B8%87%E0%B8%9B%E0%B8%A3%E0%B8%B2%E0%B8%87%E0%B8%84%E0%B9%8C%E0%B8%A7%E0%B8%B1%E0%B8%94%E0%B8%AD%E0%B8%A3%E0%B8%B8%E0%B8%932.jpg",
+  "by": "Mastertongapollo",
+  "licence": "CC BY-SA 4.0"
+ },
+ {
+  "id": "chiangmai",
+  "codes": [
+   "CNX"
+  ],
+  "cities": [
+   "Chiang Mai"
+  ],
+  "place": "Wat Phra That Doi Suthep, Chiang Mai",
+  "page": "https://commons.wikimedia.org/wiki/File:Wat_Phra_That_Doi_Suthep_-_Chiang_Mai.jpg",
+  "by": "JJ Harrison",
+  "licence": "CC BY-SA 3.0"
+ },
+ {
+  "id": "phuket",
+  "codes": [
+   "HKT"
+  ],
+  "cities": [
+   "Phuket"
+  ],
+  "place": "Maya Bay, Phi Phi Islands",
+  "page": "https://commons.wikimedia.org/wiki/File:Maya_Bay,_Koh_Phi_Phi,_Krabi,_Thailand.jpg",
+  "by": "Vyacheslav Argenberg",
+  "licence": "CC BY 4.0"
+ },
+ {
+  "id": "hanoi",
+  "codes": [
+   "HAN"
+  ],
+  "cities": [
+   "Hanoi"
+  ],
+  "place": "Hoàn Kiếm Lake, Hanoi",
+  "page": "https://commons.wikimedia.org/wiki/File:Bridge_Illuminated_at_Night_-_Hoan_Kiem_Lake_-_Old_Quarter_-_Hanoi_-_Vietnam_(48071367702).jpg",
+  "by": "Adam Jones from Kelowna, BC, Canada",
+  "licence": "CC BY-SA 2.0"
+ },
+ {
+  "id": "danang",
+  "codes": [
+   "DAD"
+  ],
+  "cities": [
+   "Da Nang",
+   "Hoi An"
+  ],
+  "place": "Linh Ung Pagoda, Da Nang",
+  "page": "https://commons.wikimedia.org/wiki/File:Son-Tra-Peninsula_Da-Nang_Vietnam_Linh-Ung-Pagoda-01.jpg",
+  "by": "CEphoto, Uwe Aranas",
+  "licence": "CC BY-SA 3.0"
+ },
+ {
+  "id": "hcmc",
+  "codes": [
+   "SGN"
+  ],
+  "cities": [
+   "Ho Chi Minh City",
+   "Saigon"
+  ],
+  "place": "City Hall, Ho Chi Minh City",
+  "page": "https://commons.wikimedia.org/wiki/File:Ho_Chi_Minh_City,_City_Hall,_2020-01_CN-01.jpg",
+  "by": "Steffen Schmitz",
+  "licence": "CC BY-SA 4.0"
+ },
+ {
+  "id": "phuquoc",
+  "codes": [
+   "PQC"
+  ],
+  "cities": [
+   "Phu Quoc"
+  ],
+  "place": "Sao Beach, Phu Quoc",
+  "page": "https://commons.wikimedia.org/wiki/File:Bai-sao-phu-quoc-tuonglamphotos.jpg",
+  "by": "Trantuonglam",
+  "licence": "CC BY-SA 4.0"
+ },
+ {
+  "id": "bali",
+  "codes": [
+   "DPS"
+  ],
+  "cities": [
+   "Denpasar",
+   "Bali",
+   "Denpasar-Bali Island",
+   "Ubud",
+   "Kuta"
+  ],
+  "place": "Pura Ulun Danu Bratan, Bali",
+  "page": "https://commons.wikimedia.org/wiki/File:Pura_Ulun_Danu_Bratan,_2022.jpg",
+  "by": "LukeTriton",
+  "licence": "CC BY-SA 4.0"
+ },
+ {
+  "id": "lombok",
+  "codes": [
+   "LOP"
+  ],
+  "cities": [
+   "Mataram",
+   "Lombok"
+  ],
+  "place": "Mount Rinjani, Lombok",
+  "page": "https://commons.wikimedia.org/wiki/File:Gunung_Rinjani_dan_danau_Segara_Anak.jpg",
+  "by": "Suryasriyama",
+  "licence": "CC BY-SA 4.0"
+ },
+ {
+  "id": "yogyakarta",
+  "codes": [
+   "YIA",
+   "JOG"
+  ],
+  "cities": [
+   "Yogyakarta"
+  ],
+  "place": "Borobudur",
+  "page": "https://commons.wikimedia.org/wiki/File:Borobudur-Nothwest-view.jpg",
+  "by": "Gunawan Kartapranata",
+  "licence": "CC BY-SA 3.0"
+ },
+ {
+  "id": "surabaya",
+  "codes": [
+   "SUB"
+  ],
+  "cities": [
+   "Surabaya"
+  ],
+  "place": "Mount Bromo",
+  "page": "https://commons.wikimedia.org/wiki/File:Bromo-Semeru-Batok-Widodaren.jpg",
+  "by": "Riza Nugraha from Utrecht, The Netherlands",
+  "licence": "CC BY 2.0"
+ },
+ {
+  "id": "singapore",
+  "codes": [
+   "SIN",
+   "XSP"
+  ],
+  "cities": [
+   "Singapore"
+  ],
+  "place": "Marina Bay Sands, Singapore",
+  "page": "https://commons.wikimedia.org/wiki/File:Marina_Bay_Sands_(I).jpg",
+  "by": "Supanut Arunoprayote",
+  "licence": "CC BY 4.0"
+ },
+ {
+  "id": "hongkong",
+  "codes": [
+   "HKG"
+  ],
+  "cities": [
+   "Hong Kong"
+  ],
+  "place": "Victoria Harbour, Hong Kong",
+  "page": "https://commons.wikimedia.org/wiki/File:Hong_Kong_Harbour_Night_2019-06-11.jpg",
+  "by": "Benh LIEU SONG (Flickr)",
+  "licence": "CC BY-SA 4.0"
+ },
+ {
+  "id": "beijing",
+  "codes": [
+   "PEK",
+   "PKX"
+  ],
+  "cities": [
+   "Beijing"
+  ],
+  "place": "Great Wall of China",
+  "page": "https://commons.wikimedia.org/wiki/File:The_Great_Wall_of_China_at_Jinshanling-edit.jpg",
+  "by": "Severin.stalder",
+  "licence": "CC BY-SA 3.0"
+ },
+ {
+  "id": "guangzhou",
+  "codes": [
+   "CAN"
+  ],
+  "cities": [
+   "Guangzhou"
+  ],
+  "place": "View from Canton Tower, Guangzhou",
+  "page": "https://commons.wikimedia.org/wiki/File:Canton_Tower,_sunset_-_panoramio.jpg",
+  "by": "Kovacs Bela-Hungary",
+  "licence": "CC BY 3.0"
+ },
+ {
+  "id": "chengdu",
+  "codes": [
+   "CTU",
+   "TFU"
+  ],
+  "cities": [
+   "Chengdu"
+  ],
+  "place": "Anshun Bridge, Chengdu",
+  "page": "https://commons.wikimedia.org/wiki/File:Anshun_Bridge_at_night.jpg",
+  "by": "Travel Coffee Book",
+  "licence": "CC0"
+ },
+ {
+  "id": "chongqing",
+  "codes": [
+   "CKG"
+  ],
+  "cities": [
+   "Chongqing"
+  ],
+  "place": "Hongya Cave, Chongqing",
+  "page": "https://commons.wikimedia.org/wiki/File:Hongya_Cave_20180520.jpg",
+  "by": "xiquinhosilva",
+  "licence": "CC BY 2.0"
+ },
+ {
+  "id": "xian",
+  "codes": [
+   "XIY"
+  ],
+  "cities": [
+   "Xi'an",
+   "Xian"
+  ],
+  "place": "Terracotta Army, Xi'an",
+  "page": "https://commons.wikimedia.org/wiki/File:Terracotta_Army,_View_of_Pit_1.jpg",
+  "by": "Jmhullot",
+  "licence": "CC BY 3.0"
+ },
+ {
+  "id": "kunming",
+  "codes": [
+   "KMG"
+  ],
+  "cities": [
+   "Kunming"
+  ],
+  "place": "Stone Forest, Kunming",
+  "page": "https://commons.wikimedia.org/wiki/File:Shilin,_Yunnan_24740.jpg",
+  "by": "xiquinhosilva",
+  "licence": "CC BY 2.0"
+ },
+ {
+  "id": "guilin",
+  "codes": [
+   "KWL"
+  ],
+  "cities": [
+   "Guilin"
+  ],
+  "place": "Li River, Guilin",
+  "page": "https://commons.wikimedia.org/wiki/File:87318-Li-River.jpg",
+  "by": "xiquinhosilva",
+  "licence": "CC BY 2.0"
+ },
+ {
+  "id": "hangzhou",
+  "codes": [
+   "HGH"
+  ],
+  "cities": [
+   "Hangzhou"
+  ],
+  "place": "West Lake, Hangzhou",
+  "page": "https://commons.wikimedia.org/wiki/File:20260424_West_Lake_and_Hangzhou_Skyline.jpg",
+  "by": "Windmemories",
+  "licence": "CC BY-SA 4.0"
+ },
+ {
+  "id": "siemreap",
+  "codes": [
+   "SAI",
+   "REP"
+  ],
+  "cities": [
+   "Siem Reap"
+  ],
+  "place": "Angkor Wat, Siem Reap",
+  "page": "https://commons.wikimedia.org/wiki/File:Buddhist_monks_in_front_of_the_Angkor_Wat.jpg",
+  "by": "sam garza",
+  "licence": "CC BY 2.0"
+ },
+ {
+  "id": "phnompenh",
+  "codes": [
+   "PNH",
+   "KTI"
+  ],
+  "cities": [
+   "Phnom Penh"
+  ],
+  "place": "Royal Palace, Phnom Penh",
+  "page": "https://commons.wikimedia.org/wiki/File:Le_Palais_Royal_(Phnom_Penh)_(6997773481).jpg",
+  "by": "Jean-Pierre Dalbéra from Paris, France",
+  "licence": "CC BY 2.0"
+ },
+ {
+  "id": "yangon",
+  "codes": [
+   "RGN"
+  ],
+  "cities": [
+   "Yangon"
+  ],
+  "place": "Shwedagon Pagoda, Yangon",
+  "page": "https://commons.wikimedia.org/wiki/File:Shwedagon_Pagoda_2017.jpg",
+  "by": "Bjørn Christian Tørrissen",
+  "licence": "CC BY-SA 4.0"
+ },
+ {
+  "id": "delhi",
+  "codes": [
+   "DEL",
+   "AGR"
+  ],
+  "cities": [
+   "New Delhi",
+   "Delhi",
+   "Agra"
+  ],
+  "place": "Taj Mahal, Agra",
+  "page": "https://commons.wikimedia.org/wiki/File:Taj_Mahal_(Edited).jpeg",
+  "by": "Yann; edited by Jim Carter",
+  "licence": "CC BY-SA 4.0"
+ },
+ {
+  "id": "colombo",
+  "codes": [
+   "CMB"
+  ],
+  "cities": [
+   "Colombo"
+  ],
+  "place": "Sigiriya, Sri Lanka",
+  "page": "https://commons.wikimedia.org/wiki/File:Beauty_of_Sigiriya_by_Binuka.jpg",
+  "by": "Binuka poojan",
+  "licence": "CC BY-SA 4.0"
+ },
+ {
+  "id": "dubai",
+  "codes": [
+   "DXB",
+   "DWC"
+  ],
+  "cities": [
+   "Dubai"
+  ],
+  "place": "Burj Khalifa, Dubai",
+  "page": "https://commons.wikimedia.org/wiki/File:Burj_Khalifa_(worlds_tallest_building)_and_the_Dubai_skyline_(25781049892).jpg",
+  "by": "imran shahabuddin",
+  "licence": "CC BY 2.0"
+ },
+ {
+  "id": "istanbul",
+  "codes": [
+   "IST",
+   "SAW"
+  ],
+  "cities": [
+   "Istanbul"
+  ],
+  "place": "Hagia Sophia, Istanbul",
+  "page": "https://commons.wikimedia.org/wiki/File:Hagia_Sophia_(228968325).jpeg",
+  "by": "Adli Wahid",
+  "licence": "CC BY-SA 3.0"
+ },
+ {
+  "id": "sydney",
+  "codes": [
+   "SYD"
+  ],
+  "cities": [
+   "Sydney"
+  ],
+  "place": "Sydney Opera House",
+  "page": "https://commons.wikimedia.org/wiki/File:Sydney_opera_house_side_view.jpg",
+  "by": "Mfield, Matthew Field",
+  "licence": "CC BY-SA 3.0"
+ },
+ {
+  "id": "melbourne",
+  "codes": [
+   "MEL",
+   "AVV"
+  ],
+  "cities": [
+   "Melbourne"
+  ],
+  "place": "Flinders Street station, Melbourne",
+  "page": "https://commons.wikimedia.org/wiki/File:Flinders_Street_Station_Main_Building,_May_2019.jpg",
+  "by": "Medelam",
+  "licence": "CC BY-SA 4.0"
+ },
+ {
+  "id": "london",
+  "codes": [
+   "LHR",
+   "LGW",
+   "STN"
+  ],
+  "cities": [
+   "London"
+  ],
+  "place": "Tower Bridge, London",
+  "page": "https://commons.wikimedia.org/wiki/File:Tower_Bridge_at_Dawn.jpg",
+  "by": "Fuzzypiggy",
+  "licence": "CC BY-SA 3.0"
+ },
+ {
+  "id": "rome",
+  "codes": [
+   "FCO"
+  ],
+  "cities": [
+   "Rome"
+  ],
+  "place": "Colosseum, Rome",
+  "page": "https://commons.wikimedia.org/wiki/File:Colosseo_2020.jpg",
+  "by": "FeaturedPics",
+  "licence": "CC BY-SA 4.0"
+ },
+ {
+  "id": "kotakinabalu",
+  "codes": [
+   "BKI"
+  ],
+  "cities": [
+   "Kota Kinabalu"
+  ],
+  "place": "Mount Kinabalu",
+  "page": "https://commons.wikimedia.org/wiki/File:Kinabalu_Sabah_Borneo_Kampong_Kundasang_2.jpg",
+  "by": "kallerna",
+  "licence": "CC BY-SA 4.0"
+ }
+]

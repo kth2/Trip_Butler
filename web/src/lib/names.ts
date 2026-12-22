@@ -94,6 +94,11 @@ export function cityOf(code: string | null | undefined): string | null {
   return a ? airportCity(a) : null;
 }
 
+/** The English city name for an airport code, for looking things up in English sources. */
+export function englishCityOf(code: string | null | undefined): string | null {
+  return (code && known.get(code)?.municipality) || null;
+}
+
 export interface Named {
   name: string;
   local_name?: string | null;

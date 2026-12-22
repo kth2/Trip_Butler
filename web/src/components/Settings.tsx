@@ -1,4 +1,4 @@
-import { LANGS, setLang, t, tk, useLang, type Lang } from "../lib/i18n";
+import { getLang, LANGS, setLang, t, tk, tn, useLang, type Lang } from "../lib/i18n";
 import { useEffect, useState } from "react";
 import { currentSubscription, repairPush, disablePush, enablePush, pushSupported } from "../lib/push";
 import { DEFAULT_SITES, type BookingSite } from "../lib/booking";
@@ -6,9 +6,12 @@ import { KINDS } from "../lib/planner";
 import { must, supabase } from "../lib/supabase";
 import type { Preferences } from "../lib/types";
 import { startCollector, startStatusText, type StartStatus } from "../lib/collector";
-import { AirlinePicker } from "./AirlinePicker";
+import { AirlinePicker, airlineRuleText } from "./AirlinePicker";
 import { OriginChips, useDepartureAirports } from "./AirportPicker";
-import { ErrorBox, Field, Section } from "./ui";
+import { ago, money } from "../lib/format";
+import { BUNDLED } from "../lib/photos";
+import { Icon, type IconName } from "./icons";
+import { BottomBar, ButtonGroup, Chip, ErrorBox, Field, RowButton, RowGroup, Section, Stepper, Toggle } from "./ui";
 
 type Draft = Record<string, string | boolean | string[]>;
 
@@ -45,6 +48,24 @@ const NUMERIC: { key: keyof Preferences; label: string; hint?: string; nullable?
   { key: "results_per_search", label: tk("Fares kept per search"), section: "load" },
 ];
 
+/** Settings are split into short pages; the first screen shows what each is set to. */
+const PAGES: Record<string, string> = {
+  language: tk("Language"),
+  you: tk("You and your airport"),
+  trip: tk("How you like to fly"),
+  airlines: tk("Airlines"),
+  alerts: tk("Notifications"),
+  hotels: tk("Hotels"),
+  plans: tk("Day plans"),
+  deals: tk("What counts as a good price"),
+  checks: tk("Price checks"),
+  photos: tk("Photo credits"),
+};
+
+export function settingsTitle(page: string | undefined): string {
+  return t((page && PAGES[page]) || "Settings");
+}
+
 function toDraft(p: Preferences): Draft {
   const d: Draft = {};
   for (const [k, v] of Object.entries(p)) {
@@ -55,10 +76,12 @@ function toDraft(p: Preferences): Draft {
   return d;
 }
 
-export function Settings({ prefs, onSaved, onSignOut }: { prefs: Preferences; onSaved: () => void; onSignOut: () => void }) {
+export function Settings({ page, prefs, onSaved, onSignOut }: { page?: string; prefs: Preferences; onSaved: () => void; onSignOut: () => void }) {
   const [d, setD] = useState<Draft>(toDraft(prefs));
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+  // True while there are changes that haven't been saved.
+  const [dirty, setDirty] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pushOn, setPushOn] = useState<boolean | null>(null);
   const [pushMsg, setPushMsg] = useState<string | null>(null);
@@ -75,11 +98,13 @@ export function Settings({ prefs, onSaved, onSignOut }: { prefs: Preferences; on
   const departures = useDepartureAirports(countries);
 
   useEffect(() => {
+    // A refresh in the background must not wipe what you are typing.
+    if (dirty) return;
     setD(toDraft(prefs));
     setSites(prefs.booking_sites?.length ? prefs.booking_sites : DEFAULT_SITES);
-  }, [prefs]);
+  }, [prefs, dirty]);
   const setSite = (i: number, v: Partial<BookingSite>) => {
-    setSaved(false);
+    setDirty(true);
     setSites((x) => x.map((s, k) => (k === i ? { ...s, ...v } : s)));
   };
   useEffect(() => {
@@ -111,7 +136,7 @@ export function Settings({ prefs, onSaved, onSignOut }: { prefs: Preferences; on
   };
 
   const set = (k: string, v: Draft[string]) => {
-    setSaved(false);
+    setDirty(true);
     setD((s) => ({ ...s, [k]: v }));
   };
 
@@ -158,7 +183,9 @@ export function Settings({ prefs, onSaved, onSignOut }: { prefs: Preferences; on
         // New airline choice: check routes again soon, so the best price follows it.
         must(await supabase().from("watches").update({ next_check_at: new Date().toISOString() }).eq("active", true));
       }
-      setSaved(true);
+      setDirty(false);
+      setJustSaved(true);
+      setTimeout(() => setJustSaved(false), 2500);
       onSaved();
     } catch (e) {
       setError((e as Error).message);
@@ -196,44 +223,43 @@ export function Settings({ prefs, onSaved, onSignOut }: { prefs: Preferences; on
       </Field>
     ));
 
-  return (
-    <div className="space-y-3">
-      <LanguagePicker canSave={"language" in prefs} />
-      <Section title={t("Notifications")} note={t("Get an alert when a watched route hits a Buy price.")}>
-        {pushSupported() ? (
-          <button className={pushOn ? "btn-ghost w-full" : "btn-primary w-full"} onClick={togglePush} disabled={pushOn === null}>
-            {pushOn ? t("Turn off notifications on this phone") : t("Turn on notifications")}
-          </button>
-        ) : (
-          <p className="hint">{t("Install the app to your home screen first, then open it from there to turn notifications on.")}</p>
-        )}
-        {pushMsg && <p className="text-sm">{pushMsg}</p>}
-        <label className="flex items-center gap-3 text-sm">
-          <input type="checkbox" checked={!!d.alerts_enabled} onChange={(e) => set("alerts_enabled", e.target.checked)} />
-          {t("Create Buy alerts")}
-        </label>
-        <div className="grid grid-cols-2 gap-3">{num("alerts")}</div>
-      </Section>
+  const saveBar = (dirty || busy || justSaved) && (
+    <BottomBar>
+      <button className="btn-primary w-full shadow-lg" onClick={save} disabled={busy || !dirty}>
+        {busy ? t("Saving…") : dirty ? t("Save changes") : t("Saved")}
+      </button>
+    </BottomBar>
+  );
+  const list = (k: string) => (d[k] as string[] | undefined) ?? [];
+  const people = NUMERIC.filter((f) => f.section === "trav").reduce((n, f) => n + (Number(d[f.key]) || 0), 0);
+  const row = (key: string, icon: IconName, value: string | null) => <RowButton key={key} icon={icon} label={t(PAGES[key])} value={value} href={`#/settings/${key}`} />;
 
-      <Section title={t("Departing from")} note={t("Used for any route that doesn't pick its own airports.")}>
+  if (page === "language") return <LanguagePicker canSave={"language" in prefs} />;
+  if (page === "photos") return <PhotoCredits />;
+
+  const pages: Record<string, React.ReactNode> = {
+    you: (
+      <>
+      <Section title={t("Where you leave from")} note={t("Used for any trip that doesn't pick its own airports.")}>
         <OriginChips airports={departures} value={d.default_origins as string[]} onChange={(v) => set("default_origins", v)} />
-        <label className="flex items-center gap-3 text-sm">
-          <input
-            type="checkbox"
-            checked={countries.includes("SG")}
-            onChange={(e) =>
-              set("departure_countries", e.target.checked ? [...countries, "SG"] : countries.filter((c) => c !== "SG"))
-            }
-          />
+        <Toggle
+          checked={countries.includes("SG")}
+          onChange={(v) => set("departure_countries", v ? [...countries, "SG"] : countries.filter((c) => c !== "SG"))}
+        >
           {t("Also allow departing from Singapore")}
-        </label>
+        </Toggle>
       </Section>
-
-      <Section title={t("Travellers")} note={t("Prices are searched for this exact group, not multiplied from one fare.")}>
-        <div className="grid grid-cols-2 gap-3">{num("trav")}</div>
+      <Section title={t("Who's travelling")} note={t("Fares are searched for this exact group.")}>
+        <div>
+          {NUMERIC.filter((f) => f.section === "trav").map((f) => (
+            <Stepper key={f.key} label={t(f.label)} value={String(d[f.key] ?? "")} min={f.key === "adults" ? 1 : 0} onChange={(v) => set(f.key, v)} />
+          ))}
+        </div>
       </Section>
-
-      <Section title={t("Trip")}>
+      </>
+    ),
+    trip: (
+      <Section title={t("Trip length, budget and cabin")}>
         <div className="grid grid-cols-2 gap-3">{num("trip")}</div>
         <Field label={t("Trip lengths to try when flexible (nights)")}>
           <input className="input" value={String(d.flexible_nights_options)} onChange={(e) => set("flexible_nights_options", e.target.value)} />
@@ -271,38 +297,57 @@ export function Settings({ prefs, onSaved, onSignOut }: { prefs: Preferences; on
           </Field>
         </div>
       </Section>
-
+    ),
+    airlines: (
       <Section
         title={t("Airlines")}
         note={t("For every flight search, route and deal alert. Fares with any flight on an airline you rule out are never shown or alerted. A route can choose its own.")}
       >
-        <Field label={t("Only fly with")} hint={t("Empty = any airline. If set, every flight of the trip must be one of these.")}>
+        <ButtonGroup label={t("Only fly with")} hint={t("Empty = any airline. If set, every flight of the trip must be one of these.")}>
           <AirlinePicker
             value={(d.airlines_only as string[]) ?? []}
             exclude={(d.airlines_blocked as string[]) ?? []}
             onChange={(v) => set("airlines_only", v)}
           />
-        </Field>
-        <Field label={t("Never fly with")} hint={t("e.g. a budget airline whose service you didn't like.")}>
+        </ButtonGroup>
+        <ButtonGroup label={t("Never fly with")} hint={t("e.g. a budget airline whose service you didn't like.")}>
           <AirlinePicker
             tone="danger"
             value={(d.airlines_blocked as string[]) ?? []}
             exclude={(d.airlines_only as string[]) ?? []}
             onChange={(v) => set("airlines_blocked", v)}
           />
-        </Field>
+        </ButtonGroup>
       </Section>
-
+    ),
+    alerts: (
+      <Section title={t("On this phone")} note={t("I only message you when a price is good.")}>
+        {pushSupported() ? (
+          <button className={pushOn ? "btn-ghost w-full" : "btn-primary w-full"} onClick={togglePush} disabled={pushOn === null}>
+            {pushOn ? t("Turn off notifications on this phone") : t("Turn on notifications")}
+          </button>
+        ) : (
+          <p className="hint">{t("Install the app to your home screen first, then open it from there to turn notifications on.")}</p>
+        )}
+        {pushMsg && <p className="text-sm">{pushMsg}</p>}
+        <Toggle checked={!!d.alerts_enabled} onChange={(v) => set("alerts_enabled", v)}>
+          {t("Tell me when a price is good")}
+        </Toggle>
+        <div className="grid grid-cols-2 gap-3">{num("alerts")}</div>
+      </Section>
+    ),
+    hotels: (
+      <>
       <Section
         title={t("Hotel booking sites")}
         note={`${t("Shown as one-tap links on every hotel, filled in with the hotel, your dates and guests. In Chinese, Agoda, Booking.com and Trip.com open in Chinese.")} ${t("Placeholders:")} {query}, {hotel}, {city}, {checkin}, {checkout}, {checkin_slash}, {checkout_slash}, {nights}, {adults}, {rooms}.`}
       >
         {sites.map((x, i) => (
-          <div key={i} className="space-y-2 rounded-xl bg-slate-50 p-3 dark:bg-slate-950">
+          <div key={i} className="space-y-2 rounded-2xl bg-slate-50 p-3 dark:bg-slate-950">
             <div className="flex items-center gap-2">
-              <input type="checkbox" checked={x.on} onChange={(e) => setSite(i, { on: e.target.checked })} aria-label={t("Show this site")} />
+              <input type="checkbox" className="h-5 w-5 accent-brand-700" checked={x.on} onChange={(e) => setSite(i, { on: e.target.checked })} aria-label={t("Show this site")} />
               <input className="input py-1.5" placeholder={t("Name")} value={x.name} onChange={(e) => setSite(i, { name: e.target.value })} />
-              <button className="hint shrink-0 underline" onClick={() => { setSaved(false); setSites(sites.filter((_, k) => k !== i)); }}>
+              <button className="hint shrink-0 underline" onClick={() => { setDirty(true); setSites(sites.filter((_, k) => k !== i)); }}>
                 {t("Remove")}
               </button>
             </div>
@@ -316,53 +361,51 @@ export function Settings({ prefs, onSaved, onSignOut }: { prefs: Preferences; on
           </div>
         ))}
         <div className="grid grid-cols-2 gap-2">
-          <button className="btn-ghost text-sm" onClick={() => { setSaved(false); setSites([...sites, { name: "", url: "", on: true }]); }}>
+          <button className="btn-ghost text-sm" onClick={() => { setDirty(true); setSites([...sites, { name: "", url: "", on: true }]); }}>
             {t("+ Add a site")}
           </button>
-          <button className="btn-ghost text-sm" onClick={() => { setSaved(false); setSites(DEFAULT_SITES); }}>
+          <button className="btn-ghost text-sm" onClick={() => { setDirty(true); setSites(DEFAULT_SITES); }}>
             {t("Reset to the usual four")}
           </button>
         </div>
       </Section>
-
       <Section
         title={t("Hotel dates from flights")}
         note={t("For hotels set to match the flight: check-in is the day you land, check-out the day you leave for the airport.")}
       >
         <div className="grid grid-cols-2 gap-3">{num("stay")}</div>
       </Section>
-
-      <Section title={t("Day plans")} note={t("Used when a plan doesn't choose its own. Places come from OpenStreetMap.")}>
+      </>
+    ),
+    plans: (
+      <Section title={t("Your days")} note={t("Used when a plan doesn't choose its own. Places come from OpenStreetMap.")}>
         <div className="grid grid-cols-2 gap-3">{num("plan")}</div>
         <div className="flex flex-wrap gap-2">
           {Object.entries(KINDS).map(([k, v]) => {
             const kinds = (d.plan_kinds as string[]) ?? [];
             const on = kinds.includes(k);
             return (
-              <button
-                key={k}
-                type="button"
-                className={`chip ${on ? "bg-brand-700 text-white ring-brand-700" : "ring-slate-200 dark:ring-slate-700"}`}
-                onClick={() => set("plan_kinds", on ? kinds.filter((x) => x !== k) : [...kinds, k])}
-              >
+              <Chip key={k} on={on} onClick={() => set("plan_kinds", on ? kinds.filter((x) => x !== k) : [...kinds, k])}>
                 {t(v.label)}
-              </button>
+              </Chip>
             );
           })}
         </div>
       </Section>
-
-      <Section title={t("Deal rules")} note={t("Fixed arithmetic on real prices. Every verdict lists the rules it used.")}>
+    ),
+    deals: (
+      <Section title={t("The rules")} note={t("Simple arithmetic on prices really seen. Every trip shows which rules decided. The defaults work well for most people.")}>
         <div className="grid grid-cols-2 gap-3">{num("engine")}</div>
       </Section>
-
-      <Section title={t("Collector")}>
+    ),
+    checks: (
+      <Section title={t("How prices are checked")}>
         <div className="grid grid-cols-2 gap-3">{num("load")}</div>
         {(() => {
           const st = startStatusText(startStatus);
           return st ? (
             <p
-              className={`rounded-xl p-3 text-sm ${st.ok ? "bg-emerald-50 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200" : "bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-200"}`}
+              className={`rounded-xl p-3 text-sm ${st.ok ? "bg-brand-50 text-brand-900 dark:bg-brand-900 dark:text-brand-50" : "bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-200"}`}
             >
               {st.text}
             </p>
@@ -397,17 +440,72 @@ export function Settings({ prefs, onSaved, onSignOut }: { prefs: Preferences; on
         </Field>
         {runMsg && <p className="text-sm">{runMsg}</p>}
       </Section>
+    ),
+  };
 
-      <ErrorBox error={error} />
-      <div className="sticky bottom-20 z-10">
-        <button className="btn-primary w-full shadow-lg" onClick={save} disabled={busy}>
-          {busy ? t("Saving…") : saved ? t("Saved") : t("Save settings")}
-        </button>
+  if (page && pages[page])
+    return (
+      <div className="space-y-4">
+        {pages[page]}
+        <ErrorBox error={error} />
+        {saveBar}
       </div>
+    );
+
+  return (
+    <div className="space-y-6">
+      <RowGroup>
+        {row("you", "people", [tn(people, "{n} traveller", "{n} travellers"), list("default_origins").join(", ")].filter(Boolean).join(" · "))}
+        {row(
+          "trip",
+          "calendar",
+          [
+            d.budget_myr ? t("Up to {price}", { price: money(Number(d.budget_myr)) }) : t("Any budget"),
+            d.trip_nights_min && d.trip_nights_max ? t("{a} to {b} nights", { a: String(d.trip_nights_min), b: String(d.trip_nights_max) }) : null,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        )}
+        {row("airlines", "plane", airlineRuleText(list("airlines_only"), list("airlines_blocked")) ?? t("Any airline"))}
+        {row("language", "globe", LANGS.find((l) => l.value === getLang())?.label ?? null)}
+      </RowGroup>
+      <RowGroup>
+        {row("alerts", "bell", pushOn === null ? null : pushOn ? t("On for this phone") : t("Off for this phone"))}
+        {row("hotels", "bed", sites.filter((x) => x.on).map((x) => x.name).join(", "))}
+        {row("plans", "map", t("{n} places a day", { n: String(d.plan_stops_per_day ?? 4) }))}
+      </RowGroup>
+      <RowGroup title={t("Under the hood")}>
+        {row("deals", "tag", t("The cheapest {n}% of prices seen", { n: String(d.buy_percentile) }))}
+        {row("checks", "clock", startStatus?.last_start_at ? t("Last started {ago}", { ago: ago(startStatus.last_start_at) }) : null)}
+        {row("photos", "camera", null)}
+      </RowGroup>
+      <ErrorBox error={error} />
       <button className="btn-ghost w-full" onClick={onSignOut}>
+        <Icon name="logout" />
         {t("Sign out")}
       </button>
+      {saveBar}
     </div>
+  );
+}
+
+/** Who took the photos that come with the app. */
+function PhotoCredits() {
+  return (
+    <Section title={t("Thank you, photographers")} note={t("These photos come from Wikimedia Commons, cropped and made smaller for the app. Tap one for its page and licence. Other places use the lead photo of their Wikipedia article.")}>
+      <ul className="-my-1 divide-y divide-slate-100 dark:divide-slate-800">
+        {BUNDLED.map((b) => (
+          <li key={b.id}>
+            <a className="block py-2.5 text-sm" href={b.page} target="_blank" rel="noreferrer">
+              <span className="block font-medium">{t(b.place)}</span>
+              <span className="hint block">
+                {b.by} · {b.licence}
+              </span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </Section>
   );
 }
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { must, supabase } from "../lib/supabase";
 import { boundingBox, nearest } from "../lib/geo";
+import { Icon } from "./icons";
 import type { Airport } from "../lib/types";
 import { t } from "../lib/i18n";
 import { airportCity, airportName, bothScripts, HAS_CJK, rememberAirports } from "../lib/names";
@@ -21,7 +22,10 @@ export function AirportSearch({ value, onChange }: { value: string; onChange: (c
       .select("*")
       .eq("iata_code", value)
       .maybeSingle()
-      .then(({ data }) => setPicked((data as Airport) ?? { iata_code: value, name: value, municipality: null, country_code: "" }));
+      .then(({ data }) => {
+        if (data) rememberAirports([data as Airport]);
+        setPicked((data as Airport) ?? { iata_code: value, name: value, municipality: null, country_code: "" });
+      });
   }, [value]);
 
   useEffect(() => {
@@ -49,14 +53,14 @@ export function AirportSearch({ value, onChange }: { value: string; onChange: (c
 
   if (value && picked) {
     return (
-      <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-300 px-3 py-2.5 dark:border-slate-700">
+      <div className="flex items-center justify-between gap-3 rounded-2xl bg-slate-50 px-4 py-3 dark:bg-slate-950">
         <div className="min-w-0">
-          <div className="font-semibold">{picked.iata_code}</div>
+          <div className="truncate font-semibold">{airportCity(picked) || airportName(picked)}</div>
           <div className="hint truncate">
-            {[airportCity(picked), picked.country_code].filter(Boolean).join(", ") || airportName(picked)}
+            {picked.iata_code} · {airportName(picked)}
           </div>
         </div>
-        <button type="button" className="text-sm font-medium text-brand-700 dark:text-brand-500" onClick={() => onChange("")}>
+        <button type="button" className="link shrink-0 py-1 text-sm" onClick={() => onChange("")}>
           {t("Change")}
         </button>
       </div>
@@ -73,7 +77,7 @@ export function AirportSearch({ value, onChange }: { value: string; onChange: (c
         onChange={(e) => setQ(e.target.value)}
       />
       {results.length > 0 && (
-        <ul className="mt-1 max-h-64 overflow-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950">
+        <ul className="mt-1 max-h-64 overflow-auto rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950">
           {results.map((a) => (
             <li key={a.iata_code}>
               <button
@@ -85,7 +89,7 @@ export function AirportSearch({ value, onChange }: { value: string; onChange: (c
                   setResults([]);
                 }}
               >
-                <span className="w-10 font-mono font-semibold">{a.iata_code}</span>
+                <span className="w-10 font-semibold">{a.iata_code}</span>
                 <span className="min-w-0">
                   <span className="block truncate text-sm">{airportCity(a) || airportName(a)}</span>
                   <span className="hint block truncate">
@@ -191,7 +195,7 @@ export function OriginChips({
         title={title}
         className={`chip ${
           on
-            ? "bg-brand-700 text-white ring-brand-700"
+            ? "bg-brand-700 text-white ring-brand-600/50"
             : "bg-white text-slate-700 ring-slate-300 dark:bg-slate-950 dark:text-slate-300 dark:ring-slate-700"
         }`}
       >
@@ -205,15 +209,17 @@ export function OriginChips({
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap gap-2">
-        <button type="button" className="chip bg-white text-brand-700 ring-brand-700 dark:bg-slate-950 dark:text-brand-500" onClick={near} disabled={locating}>
-          {locating ? t("Finding you…") : `📍 ${t("Near me")}`}
+        <button type="button" className="chip bg-white text-brand-700 ring-brand-600/50 dark:bg-slate-950 dark:text-brand-500" onClick={near} disabled={locating}>
+          <Icon name="pin" className="mr-1 h-4 w-4" />
+          {locating ? t("Finding you…") : t("Near me")}
         </button>
         <button
           type="button"
-          className="chip bg-white text-brand-700 ring-brand-700 dark:bg-slate-950 dark:text-brand-500"
+          className="chip bg-white text-brand-700 ring-brand-600/50 dark:bg-slate-950 dark:text-brand-500"
           onClick={() => setTyping(!typing)}
         >
-          ⌨️ {t("Type an airport")}
+          <Icon name="search" className="mr-1 h-4 w-4" />
+          {t("Type an airport")}
         </button>
       </div>
       {geoMsg && <p className="hint">{geoMsg}</p>}

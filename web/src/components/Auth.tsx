@@ -1,23 +1,33 @@
 import { useState } from "react";
 import { LANGS, setLang, t, useLang } from "../lib/i18n";
 import { saveConnection, supabase } from "../lib/supabase";
+import { bundledPhoto } from "../lib/photos";
+import { PhotoFill } from "./Photo";
 import { ErrorBox, Field } from "./ui";
 
 function Shell({ children }: { children: React.ReactNode }) {
   const lang = useLang();
+  const photo = bundledPhoto({ code: "DPS" });
   return (
-    <div className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 p-5">
-      <div className="flex items-center gap-3">
-        <img src="icons/icon-192.png" alt="" className="h-12 w-12 rounded-xl" />
-        <div>
-          <h1 className="text-2xl font-bold">Trip Butler</h1>
-          <p className="hint">{t("Flight deals from Malaysia, checked against real price history.")}</p>
+    <div className="mx-auto flex min-h-screen max-w-xl flex-col">
+      <div className="relative h-[42vh] min-h-64">
+        <PhotoFill photo={photo} eager />
+        <div className="photo-shade absolute inset-0" />
+        <div className="absolute inset-x-6 bottom-12 text-white">
+          <h1 className="text-4xl font-bold tracking-tight">Trip Butler</h1>
+          <p className="mt-1.5 max-w-xs text-[15px] text-white/90">{t("I watch fares for you, and tell you when it's time to go.")}</p>
         </div>
       </div>
-      <div className="card space-y-4">{children}</div>
-      <div className="flex justify-center gap-3 text-sm">
+      <div className="card relative mx-4 -mt-6 space-y-4 p-5">{children}</div>
+      <div className="mt-auto flex justify-center gap-2 p-5 text-sm">
         {LANGS.map((l) => (
-          <button key={l.value} type="button" className={lang === l.value ? "font-semibold underline" : "text-slate-500"} onClick={() => setLang(l.value)}>
+          <button
+            key={l.value}
+            type="button"
+            aria-pressed={lang === l.value}
+            className={`rounded-full px-3 py-2 ${lang === l.value ? "font-bold text-brand-700 dark:text-brand-500" : "text-slate-500"}`}
+            onClick={() => setLang(l.value)}
+          >
             {l.label}
           </button>
         ))}

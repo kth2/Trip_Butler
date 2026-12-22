@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "./i18n";
 import zhHans from "../i18n/zh-Hans.json";
-import { articlePhoto, articlePhotos, BUNDLED, bundledPhoto, isRealPhoto, photoFromSummary, wikiTitle } from "./photos";
+import { articlePhoto, BUNDLED, bundledPhoto, commonsSearch, isRealPhoto, photoFromSummary, pickCommons, sightPhotos, wikiTitle } from "./photos";
 import { countdown, greeting } from "./trip";
 import { monthChoices } from "./watchForm";
 
@@ -60,6 +60,7 @@ describe("photos from Wikipedia", () => {
     expect(wikiTitle("https://en.wikipedia.org/wiki/Kinkaku-ji")).toBe("Kinkaku-ji");
     expect(wikiTitle("https://en.wikipedia.org/wiki/S%C3%A9oul_Tower#x")).toBe("Séoul Tower");
     expect(wikiTitle("https://en.wikivoyage.org/wiki/Osaka")).toBeNull();
+    expect(wikiTitle("https://zh.wikipedia.org/wiki/%E6%AD%A6%E4%BE%AF%E7%A5%A0")).toBe("zh:武侯祠");
     expect(wikiTitle(null)).toBeNull();
   });
 
@@ -71,9 +72,62 @@ describe("photos from Wikipedia", () => {
     expect((await articlePhoto("A", ok))?.src).toContain("A.jpg");
     await articlePhoto("A", ok);
     expect(calls).toBe(2);
-    const seen: string[] = [];
-    await articlePhotos(["A", "B", "B", "C"], (t) => seen.push(t), ok);
-    expect(seen.sort()).toEqual(["A", "B", "C"]);
+  });
+});
+
+describe("photos from Wikimedia Commons", () => {
+  const jinli = { id: "n/1", name: "Jinli (Chengdu)", name_zh: "锦里", local_name: "锦里", lat: 30.6466, lon: 104.0486 };
+  const page = (title: string, index: number, width = 3000) => ({
+    index,
+    title: `File:${title}`,
+    imageinfo: [
+      {
+        width,
+        thumburl: `https://thumb.wikimedia.org/x/330px-${title}`,
+        descriptionurl: `https://commons.wikimedia.org/wiki/File:${title}`,
+        extmetadata: { Artist: { value: '<a href="x">Ann</a> &amp; Bo' }, LicenseShortName: { value: "CC BY 2.0" } },
+      },
+    ],
+  });
+
+  it("are searched by every name, next to the sight only", () => {
+    expect(commonsSearch(jinli)).toBe('"Jinli" OR "锦里" filetype:bitmap nearcoord:3km,30.6466,104.0486');
+    expect(commonsSearch({ ...jinli, lat: null })).toBeNull();
+  });
+
+  it("prefer one named after the sight, skipping stations, maps and tiny files", () => {
+    const p = pickCommons(jinli, [page("Red Lanterns.jpg", 4), page("Jinli Street.jpg", 5), page("锦里地铁站.jpg", 1), page("Jinli map.jpg", 2), page("Jinli small.jpg", 3, 400)]);
+    expect(p?.src).toContain("/960px-Jinli Street.jpg");
+    expect(p).toMatchObject({ by: "Ann & Bo", licence: "CC BY 2.0", place: "Jinli (Chengdu)" });
+    expect(pickCommons(jinli, [])).toBeNull();
+  });
+
+  it("fill in only where Wikipedia has none, and a busy search is tried again", async () => {
+    const asked: string[] = [];
+    let busy = true;
+    const net = (async (u: string) => {
+      asked.push(u);
+      if (u.includes("/summary/Has")) return { ok: true, status: 200, json: async () => summary("Has.jpg") };
+      if (u.includes("/summary/")) return { ok: false, status: 404 };
+      return { ok: true, status: 200, json: async () => (busy ? { error: { code: "too-busy" } } : { query: { pages: [page("Jinli Street.jpg", 1)] } }) };
+    }) as unknown as typeof fetch;
+    const sights = [
+      { ...jinli, id: "a", wiki: "https://en.wikipedia.org/wiki/Has" },
+      { ...jinli, id: "b", wiki: "https://zh.wikipedia.org/wiki/None" },
+      { ...jinli, id: "c", wiki: null },
+    ];
+    const run = async () => {
+      const got: Record<string, string> = {};
+      await sightPhotos(sights, (id, p) => (got[id] = p.src), net, 0);
+      return got;
+    };
+    expect(Object.keys(await run())).toEqual(["a"]);
+    expect(asked.some((u) => u.startsWith("https://zh.wikipedia.org/"))).toBe(true);
+    busy = false;
+    expect(Object.keys(await run()).sort()).toEqual(["a", "b", "c"]);
+    const before = asked.length;
+    await run();
+    expect(asked.length).toBe(before);
   });
 });
 

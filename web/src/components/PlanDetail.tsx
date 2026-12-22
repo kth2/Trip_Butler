@@ -8,7 +8,7 @@ import { capacityFromWindows, dayWindows, type TripFlight } from "../lib/stay";
 import type { Preferences, TripPlan, Watch } from "../lib/types";
 import { cityLabel } from "../lib/trip";
 import { Icon } from "./icons";
-import { Hero, PhotoFill, useCityPhoto, usePlacePhotos } from "./Photo";
+import { Hero, PhotoCredit, PhotoFill, useCityPhoto, usePlacePhotos } from "./Photo";
 import { askConfirm, askText, Sheet } from "./Sheet";
 import { Chip, Empty, ErrorBox, RowButton, RowGroup, Section } from "./ui";
 
@@ -88,7 +88,7 @@ export function PlanDetail({
     return { name: it.name, name_zh: it.name_zh ?? p?.name_zh, local_name: it.local_name ?? p?.local_name };
   };
 
-  const photoOf = usePlacePhotos([...days.flatMap((d) => d.items.map((i) => placeOf(i.id)?.wiki)), ...unused.slice(0, 30).map((p) => p.wiki)]);
+  const photoOf = usePlacePhotos([...days.flatMap((d) => d.items.map((i) => ({ ...placeOf(i.id), ...i, ...named(i) }))), ...unused.slice(0, 30)]);
 
   const store = async (next: PlanDay[]) => {
     setDays(next);
@@ -271,7 +271,7 @@ export function PlanDetail({
                     {newSlot && <p className="mb-2 px-1 text-sm font-semibold text-brand-700 dark:text-brand-500">{t(SLOTS[it.slot!])}</p>}
                     <div className="flex gap-3">
                       <a href={placeUrl(it)} target="_blank" rel="noreferrer" className="relative h-20 w-20 shrink-0 overflow-hidden rounded-2xl" aria-label={t("Open {place} in maps", { place: placeName(named(it)) })}>
-                        <PhotoFill photo={photoOf(p?.wiki)} small />
+                        <PhotoFill photo={photoOf(it.id)} small />
                       </a>
                       <div className="min-w-0 flex-1 text-sm">
                         <a className="text-base font-bold leading-snug" href={placeUrl(it)} target="_blank" rel="noreferrer">
@@ -380,6 +380,11 @@ export function PlanDetail({
                   </div>
                 )}
                 <RowButton icon="trash" label={t("Remove from the plan")} danger onClick={act(() => remove(di, i))} />
+                {photoOf(it.id) && (
+                  <div className="px-5 pt-3">
+                    <PhotoCredit photo={photoOf(it.id)} className="hint" />
+                  </div>
+                )}
               </div>
             );
           })()}
@@ -392,7 +397,7 @@ export function PlanDetail({
             {unused.slice(0, 30).map((p) => (
               <li key={p.id} className="flex items-center gap-3 py-2.5 text-sm">
                 <span className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl">
-                  <PhotoFill photo={photoOf(p.wiki)} small />
+                  <PhotoFill photo={photoOf(p.id)} small />
                 </span>
                 <div className="min-w-0 flex-1">
                   <a className="block truncate font-medium hover:underline" href={p.wiki ?? placeUrl(p)} target="_blank" rel="noreferrer">

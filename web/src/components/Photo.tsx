@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { articlePhoto, articlePhotos, bundledPhoto, wikiTitle, type Photo } from "../lib/photos";
+import { articlePhoto, bundledPhoto, sightPhotos, type Photo, type Sight } from "../lib/photos";
 import { englishCityOf } from "../lib/names";
 import { t } from "../lib/i18n";
 import { Icon } from "./icons";
@@ -21,19 +21,18 @@ export function useCityPhoto(q: { code?: string | null; city?: string | null }):
   return ready ?? (found && found.city === look ? found.photo : null);
 }
 
-/** Photos for the sights of a plan, by their Wikipedia link. */
-export function usePlacePhotos(links: (string | null | undefined)[]): (link: string | null | undefined) => Photo | null {
-  const titles = links.map(wikiTitle).filter((x): x is string => !!x);
+/** Photos for the sights of a plan, by the sight's id. */
+export function usePlacePhotos(sights: Sight[]): (id: string) => Photo | null {
   const [photos, setPhotos] = useState<Record<string, Photo>>({});
-  const key = titles.join("|");
+  const key = [...new Set(sights.map((s) => s.id))].sort().join("|");
   useEffect(() => {
     let live = true;
-    articlePhotos(titles, (title, p) => live && setPhotos((x) => ({ ...x, [title]: p })));
+    sightPhotos(sights, (id, p) => live && setPhotos((x) => ({ ...x, [id]: p })));
     return () => {
       live = false;
     };
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  return (link) => photos[wikiTitle(link) ?? ""] ?? null;
+  return (id) => photos[id] ?? null;
 }
 
 /** A picture that fills its box; a plain panel with an icon when there is none or it fails to load. */
@@ -72,10 +71,10 @@ export function PhotoFill({
   );
 }
 
-export function PhotoCredit({ photo }: { photo: Photo | null }) {
+export function PhotoCredit({ photo, className = "text-white/80" }: { photo: Photo | null; className?: string }) {
   if (!photo?.page) return null;
   return (
-    <a href={photo.page} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 text-[11px] text-white/80">
+    <a href={photo.page} target="_blank" rel="noreferrer" className={`inline-flex max-w-full items-center gap-1 text-[11px] ${className}`}>
       <Icon name="camera" className="h-3.5 w-3.5" />
       <span className="truncate">
         {t(photo.place)}

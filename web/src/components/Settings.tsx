@@ -492,7 +492,7 @@ export function Settings({ page, prefs, onSaved, onSignOut }: { page?: string; p
 /** Who took the photos that come with the app. */
 function PhotoCredits() {
   return (
-    <Section title={t("Thank you, photographers")} note={t("These photos come from Wikimedia Commons, cropped and made smaller for the app. Tap one for its page and licence. Other places use the lead photo of their Wikipedia article.")}>
+    <Section title={t("Thank you, photographers")} note={t("These photos come from Wikimedia Commons, cropped and made smaller for the app. Tap one for its page and licence. Other places use the lead photo of their Wikipedia article, or a Wikimedia Commons photo taken there.")}>
       <ul className="-my-1 divide-y divide-slate-100 dark:divide-slate-800">
         {BUNDLED.map((b) => (
           <li key={b.id}>

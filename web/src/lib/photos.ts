@@ -3,8 +3,10 @@
  * Common destinations come with the app (public/photos, listed with their
  * photographers in photos.json). Any other city, and the sights in a day plan,
  * use the lead photo of their Wikipedia article, looked up once and
- * remembered on the phone. No photo found means none is shown: the screens
- * fall back to a plain panel, never to a picture of somewhere else.
+ * remembered on the phone. A sight without one gets a Wikimedia Commons photo
+ * that carries its name and was taken next to it. No photo found means none is
+ * shown: the screens fall back to a plain panel, never to a picture of
+ * somewhere else.
  */
 import list from "./photos.json";
 
@@ -107,12 +109,14 @@ function remember(title: string, p: Photo | null): void {
   }
 }
 
-/** The English Wikipedia title in an article link, or null for other links. */
+/** The article a Wikipedia link points to: its title, with the language in
+ * front when it isn't English ("zh:武侯祠"). Null for other links. */
 export function wikiTitle(url: string | null | undefined): string | null {
-  const m = (url ?? "").match(/^https:\/\/en\.(?:m\.)?wikipedia\.org\/wiki\/([^#?]+)/);
+  const m = (url ?? "").match(/^https:\/\/([a-z-]+)\.(?:m\.)?wikipedia\.org\/wiki\/([^#?]+)/);
   if (!m) return null;
   try {
-    return decodeURIComponent(m[1]).replace(/_/g, " ");
+    const title = decodeURIComponent(m[2]).replace(/_/g, " ");
+    return m[1] === "en" ? title : `${m[1]}:${title}`;
   } catch {
     return null;
   }
@@ -124,7 +128,9 @@ export function articlePhoto(title: string, fetcher: typeof fetch = fetch): Prom
   if (known !== undefined) return Promise.resolve(known);
   const running = inFlight.get(title);
   if (running) return running;
-  const p = fetcher(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, "_"))}`)
+  const other = title.match(/^([a-z]{2,3}(?:-[a-z]+)*):(\S.*)$/);
+  const [lang, name] = other ? [other[1], other[2]] : ["en", title];
+  const p = fetcher(`https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(name.replace(/ /g, "_"))}`)
     .then(async (r) => {
       if (r.status === 404) {
         remember(title, null);
@@ -141,14 +147,130 @@ export function articlePhoto(title: string, fetcher: typeof fetch = fetch): Prom
   return p;
 }
 
-/** Photos for many articles, a few at a time. */
-export async function articlePhotos(titles: string[], onEach: (title: string, p: Photo) => void, fetcher: typeof fetch = fetch): Promise<void> {
-  const queue = [...new Set(titles)];
+/** A sight in a day plan, as far as finding its photo goes. */
+export interface Sight {
+  id: string;
+  name: string;
+  name_zh?: string | null;
+  local_name?: string | null;
+  lat?: number | null;
+  lon?: number | null;
+  wiki?: string | null;
+  trip?: "day" | null;
+}
+
+interface CommonsPage {
+  index?: number;
+  title: string;
+  imageinfo?: {
+    thumburl?: string;
+    width?: number;
+    descriptionurl?: string;
+    extmetadata?: Record<string, { value?: string } | undefined>;
+  }[];
+}
+
+/** The names a sight goes by, without "(Chengdu)" or search syntax. */
+function sightNames(s: Sight): string[] {
+  const clean = [s.name, s.name_zh, s.local_name].map((n) => (n ?? "").replace(/[(（][^)）]*[)）]/g, " ").replace(/["\\]/g, " ").replace(/\s+/g, " ").trim());
+  return [...new Set(clean)].filter((n) => n.length > 1);
+}
+
+/** Search words for photos that carry a sight's name and were taken near it. */
+export function commonsSearch(s: Sight): string | null {
+  const names = sightNames(s);
+  if (!names.length || s.lat == null || s.lon == null) return null;
+  return `${names.map((n) => `"${n}"`).join(" OR ")} filetype:bitmap nearcoord:${s.trip === "day" ? 10 : 3}km,${s.lat},${s.lon}`;
+}
+
+const STATION = /\b(metro|subway|station|bus stop)\b|地铁|地鐵|車站|车站|站/i;
+
+/** The best of the search results: named after the sight, and not its metro station. */
+export function pickCommons(s: Sight, pages: CommonsPage[]): Photo | null {
+  const names = sightNames(s).map(fold);
+  const isStation = STATION.test(sightNames(s).join(" "));
+  const fits = [...pages]
+    .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+    .filter((p) => {
+      const info = p.imageinfo?.[0];
+      return !!info?.thumburl && (info.width ?? 0) >= 600 && isRealPhoto(p.title.replace(/ /g, "_")) && (isStation || !STATION.test(p.title));
+    });
+  const best = fits.find((p) => names.some((n) => fold(p.title).includes(n))) ?? fits[0];
+  const info = best?.imageinfo?.[0];
+  if (!info?.thumburl) return null;
+  const plain = (k: string) =>
+    (info.extmetadata?.[k]?.value ?? "")
+      .replace(/<[^>]*>/g, "")
+      .replace(/&amp;/g, "&")
+      .replace(/\s+/g, " ")
+      .trim() || null;
+  const small = info.thumburl;
+  const src = (info.width ?? 0) > 960 ? small.replace(/\/\d+px-/, "/960px-") : small;
+  return { src, small, place: s.name, page: info.descriptionurl ?? null, by: plain("Artist")?.slice(0, 60) ?? "Wikimedia Commons", licence: plain("LicenseShortName") };
+}
+
+const commonsKey = (s: Sight) => `commons:${s.id}`;
+
+/** undefined: the search was busy or offline, so nothing is known yet. */
+async function commonsPhoto(s: Sight, fetcher: typeof fetch): Promise<Photo | null | undefined> {
+  const known = remembered().get(commonsKey(s));
+  if (known !== undefined) return known;
+  const search = commonsSearch(s);
+  if (!search) return null;
+  const q = new URLSearchParams({
+    action: "query",
+    format: "json",
+    formatversion: "2",
+    origin: "*",
+    generator: "search",
+    gsrsearch: search,
+    gsrnamespace: "6",
+    gsrlimit: "10",
+    prop: "imageinfo",
+    iiprop: "url|size|extmetadata",
+    iiextmetadatafilter: "Artist|LicenseShortName",
+    iiurlwidth: "330",
+  });
+  try {
+    const r = await fetcher(`https://commons.wikimedia.org/w/api.php?${q}`);
+    if (!r.ok) return undefined;
+    const j = (await r.json()) as { error?: unknown; query?: { pages?: CommonsPage[] } };
+    // "Search is too busy" comes as a normal answer.
+    if (j.error) return undefined;
+    const photo = pickCommons(s, j.query?.pages ?? []);
+    remember(commonsKey(s), photo);
+    return photo;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Photos for the sights of a plan: Wikipedia's first, a few at a time, then
+ * Wikimedia Commons one by one for those still without. Sights whose search
+ * was busy get a second go at the end, then wait for the next visit. */
+export async function sightPhotos(sights: Sight[], onEach: (id: string, p: Photo) => void, fetcher: typeof fetch = fetch, pauseMs = 3000): Promise<void> {
+  const queue = [...new Map(sights.map((s) => [s.id, s])).values()];
+  const without = new Set<Sight>();
+  const order = [...queue];
   const worker = async () => {
-    for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
-      const p = await articlePhoto(next, fetcher);
-      if (p) onEach(next, p);
+    for (let s = queue.shift(); s; s = queue.shift()) {
+      const title = wikiTitle(s.wiki);
+      const p = title ? await articlePhoto(title, fetcher) : null;
+      if (p) onEach(s.id, p);
+      else without.add(s);
     }
   };
   await Promise.all([worker(), worker(), worker()]);
+  let left = order.filter((s) => without.has(s));
+  for (const pass of [1, 2]) {
+    const busy: Sight[] = [];
+    for (const s of left) {
+      const p = await commonsPhoto(s, fetcher);
+      if (p) onEach(s.id, p);
+      else if (p === undefined) busy.push(s);
+    }
+    left = busy;
+    if (!left.length) return;
+    if (pass === 1) await new Promise((r) => setTimeout(r, pauseMs));
+  }
 }

@@ -5,8 +5,12 @@ import { day } from "../lib/format";
 import { arrangeDays, closedDays, dayRouteUrl, datesBetween, isDayTrip, KINDS, placeUrl, STYLE_KEYS, STYLES, toItem, type Place, type PlanDay, type PlanItem, type Slot, type Style } from "../lib/planner";
 import { must, supabase } from "../lib/supabase";
 import { capacityFromWindows, dayWindows, type TripFlight } from "../lib/stay";
-import type { Preferences, TripPlan } from "../lib/types";
-import { ErrorBox, Section } from "./ui";
+import type { Preferences, TripPlan, Watch } from "../lib/types";
+import { cityLabel } from "../lib/trip";
+import { Icon } from "./icons";
+import { Hero, PhotoFill, useCityPhoto, usePlacePhotos } from "./Photo";
+import { askConfirm, askText, Sheet } from "./Sheet";
+import { Chip, Empty, ErrorBox, RowButton, RowGroup, Section } from "./ui";
 
 const WEEKDAYS = [tk("Sun"), tk("Mon"), tk("Tue"), tk("Wed"), tk("Thu"), tk("Fri"), tk("Sat")];
 
@@ -25,10 +29,6 @@ const SHORT_KINDS: Record<string, string> = {
   family: tk("Zoos and theme parks"),
   shopping: tk("Malls"),
 };
-
-export function planLabel(p: TripPlan): string {
-  return p.name || p.city;
-}
 
 const SLOTS: Record<Slot, string> = {
   day: tk("Day trip"),
@@ -54,6 +54,7 @@ function kindLabel(k?: string): string {
 
 export function PlanDetail({
   plan,
+  trip,
   prefs,
   flight,
   note,
@@ -61,6 +62,7 @@ export function PlanDetail({
   onDeleted,
 }: {
   plan: TripPlan;
+  trip?: Watch;
   prefs: Preferences | null;
   flight?: TripFlight;
   note: string | null;
@@ -72,6 +74,8 @@ export function PlanDetail({
   const [adding, setAdding] = useState<number | null>(null);
   const [custom, setCustom] = useState("");
   const [showGuide, setShowGuide] = useState(false);
+  const [menu, setMenu] = useState<[number, number] | null>(null);
+  const cityPhoto = useCityPhoto({ code: trip?.destination, city: plan.city });
   const [style, setStyle] = useState<Style>(plan.style ?? "classic");
   const placeOf = (id: string) => (plan.places ?? []).find((x) => x.id === id);
   const base = plan.base_lat !== null && plan.base_lon !== null ? { lat: plan.base_lat, lon: plan.base_lon } : null;
@@ -83,6 +87,8 @@ export function PlanDetail({
     const p = (plan.places ?? []).find((x) => x.id === it.id);
     return { name: it.name, name_zh: it.name_zh ?? p?.name_zh, local_name: it.local_name ?? p?.local_name };
   };
+
+  const photoOf = usePlacePhotos([...days.flatMap((d) => d.items.map((i) => placeOf(i.id)?.wiki)), ...unused.slice(0, 30).map((p) => p.wiki)]);
 
   const store = async (next: PlanDay[]) => {
     setDays(next);
@@ -113,9 +119,9 @@ export function PlanDetail({
     });
   const remove = (d: number, i: number) => change((n) => void n[d].items.splice(i, 1));
   const addItem = (d: number, item: PlanItem) => change((n) => void n[d].items.push(item));
-  const setNote = (d: number, i: number) => {
+  const setNote = async (d: number, i: number) => {
     const cur = days[d].items[i].note ?? "";
-    const v = prompt(t("Note for this stop (time, tickets, food…)"), cur);
+    const v = await askText({ title: t("Note for this stop"), placeholder: t("Time, tickets, food…"), value: cur, yes: t("Save") });
     if (v === null) return;
     change((n) => {
       n[d].items[i] = { ...n[d].items[i], note: v.trim() || null };
@@ -129,15 +135,15 @@ export function PlanDetail({
     return arrangeDays(base!, plan.places ?? [], dates, perDay, caps, s);
   };
 
-  const rearrange = () => {
+  const rearrange = async () => {
     if (!base) return;
-    if (!confirm(t("Spread places over the days again by area? Your own stops and notes are removed."))) return;
+    if (!(await askConfirm({ title: t("Arrange the days again?"), body: t("Places are spread over the days again by area. Your own stops and notes are removed."), yes: t("Rearrange") }))) return;
     store(arranged(style));
   };
 
   const restyle = async (s: Style) => {
     if (!base || s === style) return;
-    if (!confirm(t("Arrange the days again in the new style? Changes you made to the days are replaced."))) return;
+    if (!(await askConfirm({ title: t("Arrange the days in this style?"), body: t("Changes you made to the days are replaced."), yes: t("Rearrange") }))) return;
     const next = arranged(s);
     setStyle(s);
     setDays(next);
@@ -150,7 +156,7 @@ export function PlanDetail({
   };
 
   const del = async () => {
-    if (!confirm(t("Delete this plan?"))) return;
+    if (!(await askConfirm({ title: t("Delete this plan?"), body: t("The days, notes and places in it are gone for good."), yes: t("Delete"), danger: true }))) return;
     try {
       must(await supabase().from("trip_plans").delete().eq("id", plan.id));
       onDeleted();
@@ -167,122 +173,138 @@ export function PlanDetail({
     addItem(d, { id: `custom/${Date.now()}`, name, kind: "custom" });
   };
 
+  const city = cityLabel(plan.city, trip);
+  const jump = (i: number) => document.getElementById(`day-${i + 1}`)?.scrollIntoView({ behavior: "smooth" });
+
   return (
-    <div className="space-y-3">
-      <div className="card">
-        <h1 className="text-xl font-bold">{planLabel(plan)}</h1>
-        <p className="hint">
-          {plan.name ? `${plan.city} · ` : ""}
-          {day(plan.start_date, false)} – {day(plan.end_date)} · {tn(days.length, "{n} day", "{n} days")}
-        </p>
+    <div className="space-y-4">
+      <Hero
+        photo={cityPhoto}
+        title={plan.name || city}
+        sub={[plan.name && !plan.name.includes(city) ? city : null, `${day(plan.start_date, false)} – ${day(plan.end_date, false)}`, tn(days.length, "{n} day", "{n} days")].filter(Boolean).join(" · ")}
+      />
+      <div className="card relative -mt-10 space-y-3">
+        {plan.guide && (
+          <div className="text-[15px] leading-relaxed">
+            <p className={showGuide ? "" : "line-clamp-3"}>{getLang() === "en" ? plan.guide.extract : script(plan.guide.extract)}</p>
+            <div className="mt-1 flex gap-5 text-sm">
+              <button className="link py-1" onClick={() => setShowGuide(!showGuide)}>
+                {showGuide ? t("Less") : t("More")}
+              </button>
+              <a className="link py-1" href={plan.guide.url} target="_blank" rel="noreferrer">
+                {t("Wikivoyage guide")}
+              </a>
+            </div>
+          </div>
+        )}
         {plan.base_name && (
-          <p className="mt-1 text-sm">
-            {t("Each day starts from")}{" "}
-            <a className="underline" href={base ? placeUrl({ name: plan.base_name, ...base }) : "#"} target="_blank" rel="noreferrer">
-              {plan.base_name}
-            </a>
+          <p className="flex items-center gap-2 text-sm">
+            <Icon name="bed" className="h-5 w-5 text-brand-700 dark:text-brand-500" />
+            <span className="min-w-0">
+              {t("Each day starts from")}{" "}
+              <a className="link" href={base ? placeUrl({ name: plan.base_name, ...base }) : "#"} target="_blank" rel="noreferrer">
+                {plan.base_name}
+              </a>
+            </span>
           </p>
         )}
         {base && (plan.places ?? []).length > 0 && (
-          <div className="mt-3">
-            <div className="flex flex-wrap gap-2">
+          <div>
+            <div className="no-bar -mx-4 flex gap-2 overflow-x-auto px-4 py-1">
               {STYLE_KEYS.map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  className={`chip ${style === k ? "bg-brand-700 text-white ring-brand-700" : "ring-slate-200 dark:ring-slate-700"}`}
-                  onClick={() => restyle(k)}
-                >
+                <Chip key={k} on={style === k} onClick={() => restyle(k)}>
                   {t(STYLES[k].label)}
-                </button>
+                </Chip>
               ))}
             </div>
             <p className="hint mt-1">{t(STYLES[style].note)}</p>
           </div>
         )}
-        {note && <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">{note}</p>}
-        {plan.guide && (
-          <div className="mt-3 rounded-xl bg-slate-50 p-3 text-sm dark:bg-slate-950">
-            <p className={showGuide ? "" : "line-clamp-3"}>{getLang() === "en" ? plan.guide.extract : script(plan.guide.extract)}</p>
-            <div className="mt-1 flex gap-4">
-              <button className="hint underline" onClick={() => setShowGuide(!showGuide)}>
-                {showGuide ? t("Less") : t("More")}
-              </button>
-              <a className="hint underline" href={plan.guide.url} target="_blank" rel="noreferrer">
-                {t("Wikivoyage guide ↗")}
-              </a>
-            </div>
-          </div>
-        )}
+        {note && <p className="rounded-2xl bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">{note}</p>}
       </div>
+      <ErrorBox error={error} />
+
+      {days.length > 1 && (
+        <nav aria-label={t("Days")} className="no-bar sticky top-0 z-20 -mx-4 flex gap-1 overflow-x-auto bg-slate-50/95 py-2 pl-[4.5rem] pr-4 pt-[max(env(safe-area-inset-top),0.75rem)] backdrop-blur dark:bg-slate-950/95">
+          {days.map((d, i) => (
+            <button key={d.date} type="button" onClick={() => jump(i)} className="shrink-0 rounded-2xl px-3 py-1.5 text-center active:bg-slate-200 dark:active:bg-slate-800">
+              <span className="block text-sm font-bold">{t("Day {n}", { n: i + 1 })}</span>
+              <span className="hint block text-xs">{day(d.date, false)}</span>
+            </button>
+          ))}
+        </nav>
+      )}
 
       {days.map((d, di) => {
         const route = dayRouteUrl(base, d.items);
-        const tag = days.length > 1 && di === 0 ? ` · ${t("arrival")}` : days.length > 1 && di === days.length - 1 ? ` · ${t("departure")}` : "";
+        const tag = days.length > 1 && di === 0 ? t("arrival") : days.length > 1 && di === days.length - 1 ? t("departure") : "";
         return (
-          <Section key={d.date} title={`${t("Day {n}", { n: di + 1 })} · ${weekday(d.date)} ${day(d.date, false)}${tag}`}>
+          <section key={d.date} id={`day-${di + 1}`} className="scroll-mt-20 space-y-3">
+            <div className="flex items-end justify-between gap-3 px-1 pt-2">
+              <div>
+                <h2 className="text-xl font-bold">{t("Day {n}", { n: di + 1 })}</h2>
+                <p className="hint">{[weekday(d.date), day(d.date, false), tag].filter(Boolean).join(" · ")}</p>
+              </div>
+              {route && (
+                <a className="link flex items-center gap-1.5 py-1 text-sm" href={route} target="_blank" rel="noreferrer">
+                  <Icon name="route" className="h-4 w-4" />
+                  {t("See the route")}
+                </a>
+              )}
+            </div>
             {windows[di]?.note && (
-              <p className="-mt-2 text-sm text-brand-700 dark:text-brand-500">
-                ✈︎ {windows[di].note} · {t("about {n} free hours", { n: windows[di].hours })}
+              <p className="flex items-start gap-2 px-1 text-sm text-brand-700 dark:text-brand-500">
+                <Icon name="plane" className="mt-0.5 h-4 w-4" />
+                <span>
+                  {windows[di].note} · {t("about {n} free hours", { n: windows[di].hours })}
+                </span>
               </p>
             )}
-            {d.items.length === 0 && <p className="hint">{windows[di]?.note && windows[di].hours < 2 ? t("Travel day.") : t("Free day. Add a stop below.")}</p>}
-            <ol className="space-y-2">
-              {d.items.map((it, i) => (
-                <li key={it.id + i} className="rounded-xl bg-slate-50 p-3 text-sm dark:bg-slate-950">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <a className="font-medium underline-offset-2 hover:underline" href={placeUrl(it)} target="_blank" rel="noreferrer">
-                        {i + 1}. {placeName(named(it))}
+            {d.items.length === 0 && <p className="hint px-1">{windows[di]?.note && windows[di].hours < 2 ? t("Travel day.") : t("Free day. Add a stop below.")}</p>}
+            <ol className="card divide-y divide-slate-100 p-0 empty:hidden dark:divide-slate-800">
+              {d.items.map((it, i) => {
+                const p = placeOf(it.id);
+                const extra = facts(p);
+                const newSlot = it.slot && it.slot !== d.items[i - 1]?.slot;
+                return (
+                  <li key={it.id + i} className="p-3">
+                    {newSlot && <p className="mb-2 px-1 text-sm font-semibold text-brand-700 dark:text-brand-500">{t(SLOTS[it.slot!])}</p>}
+                    <div className="flex gap-3">
+                      <a href={placeUrl(it)} target="_blank" rel="noreferrer" className="relative h-20 w-20 shrink-0 overflow-hidden rounded-2xl" aria-label={t("Open {place} in maps", { place: placeName(named(it)) })}>
+                        <PhotoFill photo={photoOf(p?.wiki)} small />
                       </a>
-                      <div className="hint">
-                        {[it.slot ? t(SLOTS[it.slot]) : "", kindLabel(it.kind), placeSubName(named(it))].filter(Boolean).join(" · ")}
+                      <div className="min-w-0 flex-1 text-sm">
+                        <a className="text-base font-bold leading-snug" href={placeUrl(it)} target="_blank" rel="noreferrer">
+                          {placeName(named(it))}
+                        </a>
+                        <div className="hint">{[kindLabel(it.kind), placeSubName(named(it))].filter(Boolean).join(" · ")}</div>
+                        {extra.length > 0 && <div className="hint mt-0.5">{extra.join(" · ")}</div>}
+                        {getLang() === "en" && p?.blurb && <div className="hint mt-1">{p.blurb}</div>}
                       </div>
-                      {facts(placeOf(it.id)).length > 0 && <div className="hint">{facts(placeOf(it.id)).join(" · ")}</div>}
-                      {getLang() === "en" && placeOf(it.id)?.blurb && <div className="hint mt-1 italic">{placeOf(it.id)!.blurb}</div>}
-                      {closedDays(placeOf(it.id)?.hours).includes(new Date(`${d.date}T00:00:00Z`).getUTCDay()) && (
-                        <div className="mt-1 text-amber-700 dark:text-amber-400">{t("May be closed on {day}. Check the hours.", { day: weekday(d.date) })}</div>
-                      )}
-                      {it.note && <div className="mt-1">{it.note}</div>}
-                    </div>
-                    <div className="flex shrink-0 gap-1">
-                      <button className="rounded-lg px-2 py-1 ring-1 ring-slate-200 dark:ring-slate-700" aria-label={t("Earlier")} onClick={() => move(di, i, -1)}>
-                        ↑
-                      </button>
-                      <button className="rounded-lg px-2 py-1 ring-1 ring-slate-200 dark:ring-slate-700" aria-label={t("Later")} onClick={() => move(di, i, 1)}>
-                        ↓
-                      </button>
-                    </div>
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
-                    {days.length > 1 && (
-                      <select
-                        className="hint rounded-lg bg-transparent py-1 underline"
-                        value=""
-                        onChange={(e) => e.target.value !== "" && toDay(di, i, Number(e.target.value))}
+                      <button
+                        type="button"
+                        className="-mr-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-500 active:bg-slate-100 dark:active:bg-slate-800"
+                        aria-label={t("Change {place}", { place: placeName(named(it)) })}
+                        onClick={() => setMenu([di, i])}
                       >
-                        <option value="">{t("Move to…")}</option>
-                        {days.map((x, k) =>
-                          k === di ? null : (
-                            <option key={x.date} value={k}>
-                              {t("Day {n}", { n: k + 1 })}
-                            </option>
-                          ),
-                        )}
-                      </select>
+                        <Icon name="more" />
+                      </button>
+                    </div>
+                    {closedDays(p?.hours).includes(new Date(`${d.date}T00:00:00Z`).getUTCDay()) && (
+                      <p className="mt-2 px-1 text-sm text-amber-700 dark:text-amber-400">{t("May be closed on {day}. Check the hours.", { day: weekday(d.date) })}</p>
                     )}
-                    <button className="hint underline" onClick={() => setNote(di, i)}>
-                      {it.note ? t("Edit note") : t("Add note")}
-                    </button>
-                    <button className="hint underline" onClick={() => remove(di, i)}>
-                      {t("Remove")}
-                    </button>
-                  </div>
-                </li>
-              ))}
+                    {it.note && (
+                      <p className="mt-2 flex gap-2 rounded-2xl bg-mango-100 px-3 py-2 text-sm text-mango-900">
+                        <Icon name="note" className="mt-0.5 h-4 w-4" />
+                        {it.note}
+                      </p>
+                    )}
+                  </li>
+                );
+              })}
             </ol>
             {adding === di ? (
-              <div className="space-y-2">
+              <div className="card space-y-2">
                 <div className="flex gap-2">
                   <input
                     className="input"
@@ -320,29 +342,59 @@ export function PlanDetail({
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-2">
-                <button className="btn-ghost text-sm" onClick={() => setAdding(di)}>
-                  {t("+ Add a stop")}
-                </button>
-                {route ? (
-                  <a className="btn-ghost text-sm" href={route} target="_blank" rel="noreferrer">
-                    {t("Day's route ↗")}
-                  </a>
-                ) : (
-                  <span />
-                )}
-              </div>
+              <button className="link flex items-center gap-1.5 px-1 py-2 text-sm" onClick={() => setAdding(di)}>
+                <Icon name="plus" className="h-4 w-4" />
+                {t("Add a stop")}
+              </button>
             )}
-          </Section>
+          </section>
         );
       })}
+
+      {menu && days[menu[0]]?.items[menu[1]] && (
+        <Sheet title={placeName(named(days[menu[0]].items[menu[1]]))} onClose={() => setMenu(null)}>
+          {(() => {
+            const [di, i] = menu;
+            const it = days[di].items[i];
+            const act = (fn: () => unknown) => () => {
+              setMenu(null);
+              fn();
+            };
+            return (
+              <div className="-mx-5 divide-y divide-slate-100 dark:divide-slate-800">
+                <RowButton icon="note" label={it.note ? t("Edit note") : t("Add note")} onClick={act(() => setNote(di, i))} />
+                {i > 0 && <RowButton icon="up" label={t("Go here earlier")} onClick={act(() => move(di, i, -1))} />}
+                {i < days[di].items.length - 1 && <RowButton icon="down" label={t("Go here later")} onClick={act(() => move(di, i, 1))} />}
+                {days.length > 1 && (
+                  <div className="px-4 py-3">
+                    <p className="mb-2 text-[15px] font-medium">{t("Move to another day")}</p>
+                    <div className="flex flex-wrap gap-2">
+                      {days.map((x, k) =>
+                        k === di ? null : (
+                          <Chip key={x.date} on={false} onClick={act(() => toDay(di, i, k))}>
+                            {t("Day {n}", { n: k + 1 })}
+                          </Chip>
+                        ),
+                      )}
+                    </div>
+                  </div>
+                )}
+                <RowButton icon="trash" label={t("Remove from the plan")} danger onClick={act(() => remove(di, i))} />
+              </div>
+            );
+          })()}
+        </Sheet>
+      )}
 
       {unused.length > 0 && (
         <Section title={t("More places and day trips")} note={t("Not in your days yet. Best known first.")}>
           <ul className="divide-y divide-slate-100 dark:divide-slate-800">
             {unused.slice(0, 30).map((p) => (
-              <li key={p.id} className="flex items-center justify-between gap-3 py-2 text-sm">
-                <div className="min-w-0">
+              <li key={p.id} className="flex items-center gap-3 py-2.5 text-sm">
+                <span className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl">
+                  <PhotoFill photo={photoOf(p.wiki)} small />
+                </span>
+                <div className="min-w-0 flex-1">
                   <a className="block truncate font-medium hover:underline" href={p.wiki ?? placeUrl(p)} target="_blank" rel="noreferrer">
                     {placeName(p)}
                   </a>
@@ -351,7 +403,8 @@ export function PlanDetail({
                   </div>
                 </div>
                 <select
-                  className="hint shrink-0 rounded-lg bg-transparent py-1 underline"
+                  className="link w-20 shrink-0 bg-transparent py-2 text-sm"
+                  aria-label={t("Add {place} to a day", { place: placeName(p) })}
                   value=""
                   onChange={(e) => e.target.value !== "" && addItem(Number(e.target.value), toItem(p))}
                 >
@@ -368,48 +421,53 @@ export function PlanDetail({
         </Section>
       )}
 
-      <ErrorBox error={error} />
-      <div className="grid grid-cols-3 gap-2">
-        <button className="btn-ghost" onClick={onEdit}>
-          {t("Edit")}
-        </button>
-        <button className="btn-ghost" onClick={rearrange} disabled={!base}>
-          {t("Rearrange")}
-        </button>
-        <button className="btn-danger" onClick={del}>
-          {t("Delete")}
-        </button>
-      </div>
+      <RowGroup title={t("Manage")}>
+        {trip && <RowButton icon="plane" label={t("See the flight")} href={`#/watch/${trip.id}`} />}
+        <RowButton icon="edit" label={t("Edit dates and places")} onClick={onEdit} />
+        <RowButton icon="refresh" label={t("Arrange the days again")} onClick={rearrange} disabled={!base} />
+        <RowButton icon="trash" label={t("Delete this plan")} danger onClick={del} />
+      </RowGroup>
+      <p className="hint px-1 text-center text-xs">{t("Photos of sights come from their Wikipedia articles.")}</p>
     </div>
   );
 }
 
-export function Plans({ plans, onOpen, onAdd }: { plans: TripPlan[]; onOpen: (id: string) => void; onAdd: () => void }) {
+export function Plans({ plans, watches }: { plans: TripPlan[]; watches: Watch[] }) {
+  if (plans.length === 0)
+    return (
+      <Empty icon="map" title={t("No plans yet")}>
+        {t("Tell me the city and the days. I pick the must-sees and day trips and group them by area, then you change what you like.")}
+        <a className="btn-primary mt-5 w-full" href="#/plan/new">
+          {t("Plan a trip")}
+        </a>
+      </Empty>
+    );
   return (
-    <div className="space-y-3">
-      {plans.length === 0 ? (
-        <div className="card text-sm">
-          <p className="font-medium">{t("No plans yet.")}</p>
-          <p className="hint mt-1">
-            {t("Make a day-by-day plan for a stay: open a hotel or a route and tap \"Plan the days\", or start one here. Must-sees and day trips come from the Wikivoyage guide, places nearby from OpenStreetMap, grouped into days by area.")}
-          </p>
-        </div>
-      ) : (
-        plans.map((p) => (
-          <button key={p.id} className="card block w-full text-left" onClick={() => onOpen(p.id)}>
-            <div className="text-lg font-semibold">{planLabel(p)}</div>
-            <div className="hint">
-              {p.name ? `${p.city} · ` : ""}
-              {day(p.start_date, false)} – {day(p.end_date)} ·{" "}
-              {tn((p.days ?? []).reduce((n, d) => n + d.items.length, 0), "{n} stop", "{n} stops")}
-              {p.base_name ? ` · ${t("from {place}", { place: p.base_name })}` : ""}
-            </div>
-          </button>
-        ))
-      )}
-      <button className="btn-primary w-full" onClick={onAdd}>
-        {t("+ New plan")}
-      </button>
+    <div className="space-y-4">
+      {plans.map((p) => (
+        <PlanCard key={p.id} p={p} trip={watches.find((w) => w.id === p.trip_watch_id)} />
+      ))}
+      <a className="btn-ghost w-full" href="#/plan/new">
+        <Icon name="plus" />
+        {t("New plan")}
+      </a>
     </div>
+  );
+}
+
+function PlanCard({ p, trip }: { p: TripPlan; trip: Watch | undefined }) {
+  const photo = useCityPhoto({ code: trip?.destination, city: p.city });
+  const stops = (p.days ?? []).reduce((n, d) => n + d.items.length, 0);
+  return (
+    <a href={`#/plan/${p.id}`} className="relative block h-52 overflow-hidden rounded-3xl active:opacity-90">
+      <PhotoFill photo={photo} />
+      <span className="photo-shade absolute inset-0" />
+      <span className="absolute inset-x-4 bottom-4 block text-white">
+        <span className="block truncate text-2xl font-bold">{p.name || cityLabel(p.city, trip)}</span>
+        <span className="block text-sm text-white/90">
+          {day(p.start_date, false)} – {day(p.end_date, false)} · {tn((p.days ?? []).length, "{n} day", "{n} days")} · {tn(stops, "{n} place", "{n} places")}
+        </span>
+      </span>
+    </a>
   );
 }

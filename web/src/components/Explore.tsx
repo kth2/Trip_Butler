@@ -2,12 +2,16 @@ import { getLang, htmlLang, t, tk, tn } from "../lib/i18n";
 import { chineseCityOf, loadAirports, type NamedAirport } from "../lib/names";
 import { useCallback, useEffect, useState } from "react";
 import { startCollector } from "../lib/collector";
-import { rankDestinations, watchFromResult } from "../lib/explore";
+import { airlineName, searchAirlines } from "../lib/airlines";
+import { rankDestinations, watchFromResult, type RankedDestination } from "../lib/explore";
 import { day, money, stopsLabel, tripDates } from "../lib/format";
 import { must, supabase } from "../lib/supabase";
 import type { BookingInfo, ExploreRequest, ExploreResult, Preferences, Region } from "../lib/types";
 import { OriginChips, useDepartureAirports } from "./AirportPicker";
-import { Empty, ErrorBox, Field, Section, Segmented, Spinner } from "./ui";
+import { Icon } from "./icons";
+import { PhotoFill, useCityPhoto } from "./Photo";
+import { Sheet } from "./Sheet";
+import { AirlineTile, Chip, Empty, ErrorBox, ButtonGroup, Field, Pill, Section, Segmented, Spinner } from "./ui";
 
 const REGIONS: [Region, string][] = [
   ["anywhere", tk("Anywhere")],
@@ -35,6 +39,7 @@ export function Explore({ prefs, onWatched }: { prefs: Preferences | null; onWat
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [showForm, setShowForm] = useState(false);
+  const [picked, setPicked] = useState<RankedDestination | null>(null);
 
   const [budget, setBudget] = useState(prefs?.budget_myr ? String(prefs.budget_myr) : "");
   const [from, setFrom] = useState(isoIn(30));
@@ -241,25 +246,16 @@ export function Explore({ prefs, onWatched }: { prefs: Preferences | null; onWat
               </Field>
             </div>
           )}
-          <Field label={t("Region")}>
+          <ButtonGroup label={t("Region")}>
             <div className="flex flex-wrap gap-2">
               {REGIONS.map(([v, l]) => (
-                <button
-                  key={v}
-                  type="button"
-                  onClick={() => setRegion(v)}
-                  className={`chip py-1.5 ${
-                    region === v
-                      ? "bg-brand-600 text-white ring-brand-600"
-                      : "bg-white text-slate-700 ring-slate-200 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-700"
-                  }`}
-                >
+                <Chip key={v} on={region === v} onClick={() => setRegion(v)}>
                   {t(l)}
-                </button>
+                </Chip>
               ))}
             </div>
-          </Field>
-          <Field
+          </ButtonGroup>
+          <ButtonGroup
             label={t("From")}
             hint={
               origins.length
@@ -268,7 +264,7 @@ export function Explore({ prefs, onWatched }: { prefs: Preferences | null; onWat
             }
           >
             <OriginChips airports={departures} value={origins} onChange={setOrigins} />
-          </Field>
+          </ButtonGroup>
           <ErrorBox error={error} />
           <div className="grid grid-cols-2 gap-2">
             {requests?.length ? (
@@ -284,9 +280,18 @@ export function Explore({ prefs, onWatched }: { prefs: Preferences | null; onWat
           </div>
         </Section>
       ) : (
-        <button className="btn-primary w-full" onClick={() => setShowForm(true)}>
-          {t("New search")}
-        </button>
+        open && (
+          <button className="card flex w-full items-center gap-3 text-left active:opacity-90" onClick={() => setShowForm(true)}>
+            <Icon name="search" className="h-5 w-5 text-brand-700 dark:text-brand-500" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate font-bold">
+                {open.budget_myr ? t("Within {price}", { price: money(open.budget_myr) }) : t("Any budget")} · {t(REGIONS.find(([v]) => v === open.region)?.[1] ?? "Anywhere")}
+              </span>
+              <span className="hint block truncate">{t("{from} to {to}", { from: day(open.depart_from, false), to: day(open.depart_to, false) })}</span>
+            </span>
+            <span className="link shrink-0 text-sm">{t("Change")}</span>
+          </button>
+        )
       )}
 
       {!showForm && <ErrorBox error={error} />}
@@ -296,15 +301,7 @@ export function Explore({ prefs, onWatched }: { prefs: Preferences | null; onWat
         <Spinner />
       ) : (
         open && (
-          <section className="space-y-2">
-            <div className="flex items-baseline justify-between gap-2">
-              <h2 className="text-base font-semibold">
-                {open.budget_myr ? t("Within {price}", { price: money(open.budget_myr) }) : t("Cheapest destinations")}
-              </h2>
-              <span className="hint">
-                {day(open.depart_from, false)} – {day(open.depart_to, false)}
-              </span>
-            </div>
+          <section className="space-y-3">
             {active && (
               <div className="card flex items-center gap-3 text-sm">
                 <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-brand-600" />
@@ -320,76 +317,33 @@ export function Explore({ prefs, onWatched }: { prefs: Preferences | null; onWat
                   : t("Try wider dates or another region.")}
               </Empty>
             )}
-            {ranked.within.map((d) => {
-              const b = d.confirmed && d.best.confirmed_observation_id !== null ? booking[d.best.confirmed_observation_id] : undefined;
-              return (
-              <article key={d.key} className="card flex gap-3 p-3">
-                {d.best.image_url ? (
-                  <img src={d.best.image_url} alt="" loading="lazy" className="h-20 w-20 flex-none rounded-xl object-cover" />
-                ) : (
-                  <div className="h-20 w-20 flex-none rounded-xl bg-slate-100 dark:bg-slate-800" />
-                )}
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <p className="truncate font-semibold">{chineseCityOf(d.best.destination_airport) ?? d.best.destination_name}</p>
-                    <p className="font-bold tabular-nums">{money(d.price, d.best.currency ?? "MYR")}</p>
-                  </div>
-                  <p className="hint truncate">
-                    {d.best.country ? `${d.best.country} · ` : ""}
-                    {d.best.origin} → {d.best.destination_airport ?? "?"} · {tripDates(d.best.depart_date, d.best.return_date)}
-                  </p>
-                  <p className="hint truncate">
-                    {[b?.airline_names?.join(getLang() === "en" ? ", " : "、") || d.best.airline, d.best.stops !== null ? stopsLabel(d.best.stops) : null].filter(Boolean).join(" · ")}
-                  </p>
-                  {b?.seller_name && (
-                    <p className="hint truncate">
-                      {t("Cheapest at {seller}", { seller: b.seller_name })}
-                      {b.seller_is_airline ? ` ${t("(airline)")}` : ""}
-                      {b.seller_price ? ` · ${money(b.seller_price, d.best.currency ?? "MYR")}` : ""}
-                    </p>
-                  )}
-                  <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                    {d.confirmed ? (
-                      <span className="chip bg-emerald-100 py-0.5 text-xs text-emerald-800 ring-emerald-200 dark:bg-emerald-950 dark:text-emerald-300 dark:ring-emerald-900">
-                        {t("Confirmed fare")}
-                      </span>
-                    ) : (
-                      <span className="chip bg-slate-100 py-0.5 text-xs text-slate-600 ring-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700">
-                        {showingEarlier ? t("Seen earlier") : t("Google quote")}
-                      </span>
-                    )}
-                    {d.best.destination_airport && (
-                      <>
-                        {b?.seller_url && b.seller_name && (
-                          <a className="text-xs font-medium text-brand-700 underline dark:text-brand-500" href={b.seller_url} target="_blank" rel="noreferrer">
-                            {t("Book with {seller}", { seller: b.seller_name })}
-                          </a>
-                        )}
-                        <a className="text-xs font-medium text-brand-700 underline dark:text-brand-500" href={b?.booking_url ?? verifyUrl(d.best)} target="_blank" rel="noreferrer">
-                          {b?.booking_url ? t("All sellers") : t("Check on Google")}
-                        </a>
-                        <button className="text-xs font-medium text-brand-700 underline dark:text-brand-500" onClick={() => watch(d.best)}>
-                          {t("Watch this route")}
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-              </article>
-              );
-            })}
+            <div className="grid grid-cols-2 gap-3">
+              {ranked.within.map((d, i) => (
+                <DestinationCard key={d.key} d={d} wide={i === 0} onOpen={() => setPicked(d)} />
+              ))}
+            </div>
             {!!ranked.within.length && !!ranked.over && <p className="hint text-center">{tn(ranked.over, "{n} more destination is over budget.", "{n} more destinations are over budget.")}</p>}
           </section>
         )
       )}
 
-      {requests && requests.length > 1 && (
+      {picked && (
+        <DestinationSheet
+          d={picked}
+          booking={picked.confirmed && picked.best.confirmed_observation_id !== null ? booking[picked.best.confirmed_observation_id] : undefined}
+          earlier={showingEarlier}
+          onWatch={() => watch(picked.best)}
+          onClose={() => setPicked(null)}
+        />
+      )}
+
+      {requests && requests.length > 1 && !showForm && (
         <Section title={t("Earlier searches")}>
           <div className="-my-2 divide-y divide-slate-100 dark:divide-slate-800">
             {requests.map((r) => (
               <button
                 key={r.id}
-                className={`flex w-full items-center justify-between py-2 text-left text-sm ${r.id === openId ? "font-semibold" : ""}`}
+                className={`flex w-full items-center justify-between py-3 text-left text-sm ${r.id === openId ? "font-bold" : ""}`}
                 onClick={() => setOpenId(r.id)}
               >
                 <span>
@@ -402,5 +356,108 @@ export function Explore({ prefs, onWatched }: { prefs: Preferences | null; onWat
         </Section>
       )}
     </div>
+  );
+}
+
+/** The code of an airline known only by name; null (a plane icon) when unsure. */
+function airlineCode(name: string | null | undefined): string | null {
+  if (!name) return null;
+  return searchAirlines(name, 12).find((c) => airlineName(c).toLowerCase() === name.toLowerCase()) ?? null;
+}
+
+const destinationName = (d: RankedDestination) => chineseCityOf(d.best.destination_airport) ?? d.best.destination_name;
+
+/** Google's picture of the place when the search returned one, else ours. */
+function useDestinationPhoto(d: RankedDestination) {
+  const ours = useCityPhoto({ code: d.best.destination_airport, city: d.best.destination_name });
+  return ours ?? (d.best.image_url ? { src: d.best.image_url } : null);
+}
+
+function DestinationCard({ d, wide, onOpen }: { d: RankedDestination; wide: boolean; onOpen: () => void }) {
+  const photo = useDestinationPhoto(d);
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className={`relative overflow-hidden rounded-3xl text-left text-white active:opacity-90 ${wide ? "col-span-2 h-52" : "h-48"}`}
+    >
+      <PhotoFill photo={photo} />
+      <span className="photo-shade absolute inset-0" />
+      {wide && <Pill className="absolute left-3 top-3 bg-mango-400 text-slate-950">{t("Cheapest")}</Pill>}
+      <span className="absolute inset-x-3.5 bottom-3 block">
+        <span className={`block truncate font-bold leading-tight ${wide ? "text-2xl" : "text-lg"}`}>{destinationName(d)}</span>
+        <span className="block truncate text-[13px] text-white/90">{day(d.best.depart_date, false)}{d.best.return_date ? ` – ${day(d.best.return_date, false)}` : ""}</span>
+        <span className={`mt-0.5 block font-bold tabular-nums ${wide ? "text-2xl" : "text-lg"}`}>{money(d.price, d.best.currency ?? "MYR")}</span>
+      </span>
+    </button>
+  );
+}
+
+function DestinationSheet({
+  d,
+  booking: b,
+  earlier,
+  onWatch,
+  onClose,
+}: {
+  d: RankedDestination;
+  booking: BookingInfo | undefined;
+  earlier: boolean;
+  onWatch: () => void;
+  onClose: () => void;
+}) {
+  const photo = useDestinationPhoto(d);
+  const r = d.best;
+  const currency = r.currency ?? "MYR";
+  return (
+    <Sheet onClose={onClose}>
+      <div className="relative mb-4 h-44 overflow-hidden rounded-2xl">
+        <PhotoFill photo={photo} />
+        <div className="photo-shade absolute inset-0" />
+        <div className="absolute inset-x-4 bottom-3 text-white">
+          <h2 className="truncate text-2xl font-bold">{destinationName(d)}</h2>
+          {r.country && <p className="text-sm text-white/90">{r.country}</p>}
+        </div>
+      </div>
+      <div className="flex items-end justify-between gap-3">
+        <div className="text-3xl font-bold tabular-nums">{money(d.price, currency)}</div>
+        <span className="hint text-right">
+          {d.confirmed ? t("Confirmed with a real flight search") : earlier ? t("Seen in an earlier search") : t("Google's quote, not confirmed yet")}
+        </span>
+      </div>
+      <div className="mt-4 flex items-center gap-3">
+        <AirlineTile code={airlineCode(b?.airline_names?.[0] ?? r.airline)} />
+        <div className="min-w-0 text-sm">
+          <div className="truncate font-semibold">
+            {[b?.airline_names?.join(getLang() === "en" ? ", " : "、") || r.airline, r.stops !== null ? stopsLabel(r.stops) : null].filter(Boolean).join(" · ")}
+          </div>
+          <div className="hint truncate">
+            {r.origin} → {r.destination_airport ?? "?"} · {tripDates(r.depart_date, r.return_date)}
+          </div>
+        </div>
+      </div>
+      {b?.seller_name && (
+        <p className="hint mt-3">
+          {t("Cheapest at {seller}", { seller: b.seller_name })}
+          {b.seller_is_airline ? ` ${t("(airline)")}` : ""}
+          {b.seller_price ? ` · ${money(b.seller_price, currency)}` : ""}
+        </p>
+      )}
+      {r.destination_airport && (
+        <div className="mt-5 grid gap-2">
+          <button className="btn-primary" onClick={onWatch}>
+            {t("Watch this trip for me")}
+          </button>
+          {b?.seller_url && b.seller_name && (
+            <a className="btn-ghost" href={b.seller_url} target="_blank" rel="noreferrer">
+              {t("Book with {seller}", { seller: b.seller_name })}
+            </a>
+          )}
+          <a className="btn-ghost" href={b?.booking_url ?? verifyUrl(r)} target="_blank" rel="noreferrer">
+            {b?.booking_url ? t("Compare all sellers") : t("Check on Google Flights")}
+          </a>
+        </div>
+      )}
+    </Sheet>
   );
 }

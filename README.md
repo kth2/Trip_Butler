@@ -22,7 +22,7 @@ This repository follows the [architecture and build plan](https://claude.ai/arti
 | Database | `supabase/migrations/` | Settings, watches, raw `flight_observations`, separate `flight_scores`, alerts, push subscriptions, sign-in lock |
 | Collector | `collector/` (Python) | Runs [fli](https://github.com/punitarani/fli) (Google Flights) for each due watch, SerpApi as an optional fallback, then the value engine and alerts |
 | Value engine | `collector/src/butler_collector/engine.py` | Fixed arithmetic: adjusted price, percentile against that route and month's history, Buy / Wait / Not enough data |
-| App | `web/` (React PWA) | Radar, route detail with chart, add and edit routes, alerts, settings, Web Push |
+| App | `web/` (React PWA) | Trips home, trip, hotel and day-plan screens with photos of the place (bundled Commons photos in `web/public/photos`, credited in `web/src/lib/photos.json`; other places from Wikipedia at run time), alerts, settings, Web Push |
 | Schedules | `.github/workflows/` | Hourly collection, weekly airport refresh, app publishing, one-tap setup |
 
 ### Rules the code follows
@@ -50,7 +50,7 @@ This repository follows the [architecture and build plan](https://claude.ai/arti
 5. **Run the setup.** In GitHub go to *Actions > Set up or update > Run workflow*. It creates the tables, loads airports, makes the notification keys and publishes the app with your Supabase address.
 6. **Open the app** at https://kth2.github.io/Trip_Butler/, sign in, and install it to your home screen. Then pick your departure airports in *Settings*, turn on notifications, and add routes with *+ Route*.
 
-7. **Let the app start checks (recommended).** GitHub's own hourly schedule is often late or skipped, so the database can start the checker instead. On GitHub open *Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token*, choose *Only select repositories: Trip_Butler*, set *Repository permissions > Actions* to **Read and write**, and generate it. Paste the token in the app under *Settings > Collector > GitHub token*. This also makes a new route search the moment you save it, and *Check prices now* and Explore searches start within a minute. *Settings > Collector* shows whether GitHub accepted the last start.
+7. **Let the app start checks (recommended).** GitHub's own hourly schedule is often late or skipped, so the database can start the checker instead. On GitHub open *Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token*, choose *Only select repositories: Trip_Butler*, set *Repository permissions > Actions* to **Read and write**, and generate it. Paste the token in the app under *Settings > Price checks > GitHub token*. This also makes a new route search the moment you save it, and *Check prices now* and Explore searches start within a minute. *Settings > Price checks* shows whether GitHub accepted the last start.
 
 The hourly *Collect flight prices* workflow does the rest. A route needs about 10 checks of history before it gets a Buy or Wait verdict, so expect the first verdicts after a few days. Give a route an *Alert me at* price to get a Buy alert as soon as any fare is at or under it, even on its very first search.
 

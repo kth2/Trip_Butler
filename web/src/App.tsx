@@ -2,7 +2,7 @@ import type { Session } from "@supabase/supabase-js";
 import { staleAlertIds } from "./lib/alerts";
 import { repairPush } from "./lib/push";
 import { searchActive } from "./lib/collector";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Alerts } from "./components/Alerts";
 import { Connect, NotOwner, SignIn } from "./components/Auth";
 import { Explore } from "./components/Explore";
@@ -10,15 +10,16 @@ import { HotelDetail } from "./components/HotelDetail";
 import { HotelForm } from "./components/HotelForm";
 import { PlanDetail, Plans } from "./components/PlanDetail";
 import { PlanForm } from "./components/PlanForm";
-import { Radar } from "./components/Radar";
-import { Settings } from "./components/Settings";
-import { ErrorBox, Spinner } from "./components/ui";
+import { Home } from "./components/Home";
+import { Icon, type IconName } from "./components/icons";
+import { Settings, settingsTitle } from "./components/Settings";
+import { ErrorBox, Skeleton, Spinner } from "./components/ui";
 import { WatchDetail } from "./components/WatchDetail";
 import { WatchForm } from "./components/WatchForm";
 import { connection, must, supabase } from "./lib/supabase";
 import { getLang, isLang, setLang, t, useLang } from "./lib/i18n";
 import { loadConverters, onConvertersReady, rememberAirports, type NamedAirport } from "./lib/names";
-import type { Alert, BestByStops, BestCurrent, CollectorRun, DailyPrice, HotelBest, HotelProfile, HotelWatch, Preferences, TripFlight, TripPlan, Watch } from "./lib/types";
+import type { Alert, BestByStops, BestCurrent, DailyPrice, HotelBest, HotelProfile, HotelWatch, Preferences, TripFlight, TripPlan, Watch } from "./lib/types";
 
 function useHash(): [string, (h: string) => void] {
   const [hash, setHash] = useState(() => window.location.hash.replace(/^#/, "") || "/");
@@ -37,7 +38,6 @@ interface Data {
   byStops: BestByStops[];
   daily: DailyPrice[];
   alerts: Alert[];
-  lastRun: CollectorRun | null;
   hotels: HotelWatch[];
   hotelBest: HotelBest[];
   profiles: HotelProfile[];
@@ -46,19 +46,18 @@ interface Data {
 }
 
 const EMPTY: Data = {
-  prefs: null, watches: [], best: [], byStops: [], daily: [], alerts: [], lastRun: null, hotels: [], hotelBest: [], profiles: [], plans: [], flights: [],
+  prefs: null, watches: [], best: [], byStops: [], daily: [], alerts: [], hotels: [], hotelBest: [], profiles: [], plans: [], flights: [],
 };
 
 async function loadAll(): Promise<Data> {
   const db = supabase();
   const since = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
-  const [prefs, watches, best, daily, alerts, runs, hotels, hotelBest, profiles, plans, flights, byStops] = await Promise.all([
+  const [prefs, watches, best, daily, alerts, hotels, hotelBest, profiles, plans, flights, byStops] = await Promise.all([
     db.from("preferences").select("*").eq("id", 1).maybeSingle(),
     db.from("watches").select("*").order("created_at"),
     db.from("watch_best_current").select("*"),
     db.from("watch_price_daily").select("*").gte("day_myt", since).order("day_myt"),
     db.from("alerts").select("*").order("created_at", { ascending: false }).limit(50),
-    db.from("collector_runs").select("*").order("started_at", { ascending: false }).limit(1),
     db.from("hotel_watches").select("*").order("checkin"),
     db.from("hotel_best_current").select("*"),
     db.from("hotel_profiles").select("*"),
@@ -77,7 +76,6 @@ async function loadAll(): Promise<Data> {
     byStops: (byStops.error ? [] : byStops.data) as BestByStops[],
     daily: must(daily) as DailyPrice[],
     alerts: await clearStaleAlerts(must(alerts) as Alert[], prefRow?.alert_auto_dismiss_days ?? 3),
-    lastRun: ((must(runs) as CollectorRun[]) ?? [])[0] ?? null,
     hotels: must(hotels) as HotelWatch[],
     hotelBest: must(hotelBest) as HotelBest[],
     // Before the database update these tables don't exist yet; the rest of the app still works.
@@ -131,6 +129,7 @@ export default function App() {
   const [owner, setOwner] = useState<boolean | null>(null);
   const [data, setData] = useState<Data>(EMPTY);
   const [loading, setLoading] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hash, go] = useHash();
   const [planNote, setPlanNote] = useState<{ id: string; note: string | null } | null>(null);
@@ -158,6 +157,7 @@ export default function App() {
     setLoading(true);
     try {
       setData(await loadAll());
+      setLoaded(true);
       setError(null);
     } catch (e) {
       setError((e as Error).message);
@@ -186,9 +186,40 @@ export default function App() {
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [owner, reload]);
 
+  // A new screen starts at its top; going back returns to where you were.
+  const forward = useRef(false);
+  const spots = useRef<Record<string, number>>({});
+  const shown = useRef(hash);
+  useEffect(() => {
+    const onScroll = () => (spots.current[shown.current] = window.scrollY);
+    // Links go forward. Anything else (the phone's back gesture, the back button) returns.
+    const onClick = (e: MouseEvent) => {
+      if ((e.target as Element | null)?.closest?.('a[href^="#"]')) forward.current = true;
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    document.addEventListener("click", onClick, true);
+    history.scrollRestoration = "manual";
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      document.removeEventListener("click", onClick, true);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (shown.current === hash) return;
+    shown.current = hash;
+    window.scrollTo(0, forward.current ? 0 : spots.current[hash] ?? 0);
+    forward.current = false;
+  }, [hash]);
+  const back = () => {
+    // Opened straight from a notification or link: there is nothing to go back to.
+    if (history.length > 1) history.back();
+    else go("/");
+  };
+
   const signOut = async () => {
     await supabase().auth.signOut();
     setData(EMPTY);
+    setLoaded(false);
     go("/");
   };
 
@@ -206,7 +237,9 @@ export default function App() {
   const watch = parts[0] === "watch" ? data.watches.find((w) => w.id === parts[1]) : undefined;
   const unread = data.alerts.filter((a) => !a.dismissed_at).length;
 
-  let title = t("Flight radar");
+  let title = "";
+  // Screens that open on a photo of the place carry their own title.
+  let hero = false;
   let screen: React.ReactNode;
   const planForm = (p?: TripPlan) => {
     const q = new URLSearchParams(query);
@@ -232,18 +265,27 @@ export default function App() {
       />
     );
   };
-  if (parts[0] === "plan" && parts[1] === "new") {
+  if (!loaded) {
+    screen = error ? (
+      <button className="btn-primary w-full" onClick={reload} disabled={loading}>
+        {t("Try again")}
+      </button>
+    ) : (
+      <Skeleton />
+    );
+  } else if (parts[0] === "plan" && parts[1] === "new") {
     title = t("New plan");
     screen = planForm();
   } else if (plan && parts[2] === "edit") {
     title = t("Edit plan");
     screen = planForm(plan);
   } else if (plan) {
-    title = t("Plan");
+    hero = true;
     screen = (
       <PlanDetail
         key={plan.id + plan.updated_at}
         plan={plan}
+        trip={data.watches.find((w) => w.id === plan.trip_watch_id)}
         prefs={data.prefs}
         flight={data.flights.find((f) => f.watch_id === plan.trip_watch_id)}
         note={planNote?.id === plan.id ? planNote.note : null}
@@ -253,9 +295,9 @@ export default function App() {
     );
   } else if (tab === "plan") {
     title = t("Day plans");
-    screen = <Plans plans={data.plans} onOpen={(id) => go(`/plan/${id}`)} onAdd={() => go("/plan/new")} />;
+    screen = <Plans plans={data.plans} watches={data.watches} />;
   } else if (parts[0] === "hotel" && parts[1] === "new") {
-    title = t("Watch hotels");
+    title = t("Find a hotel");
     screen = (
       <HotelForm
         tripId={new URLSearchParams(query).get("trip") ?? undefined}
@@ -281,7 +323,7 @@ export default function App() {
       />
     );
   } else if (hotel) {
-    title = t("Hotel");
+    hero = true;
     screen = (
       <HotelDetail
         key={hotel.id}
@@ -296,7 +338,7 @@ export default function App() {
       />
     );
   } else if (parts[0] === "new") {
-    title = t("New route");
+    title = t("New trip");
     screen = (
       <WatchForm
         prefs={data.prefs}
@@ -305,7 +347,7 @@ export default function App() {
       />
     );
   } else if (watch && parts[2] === "edit") {
-    title = t("Edit route");
+    title = t("Edit trip");
     screen = (
       <WatchForm
         watch={watch}
@@ -315,7 +357,7 @@ export default function App() {
       />
     );
   } else if (watch) {
-    title = t("Route");
+    hero = true;
     screen = (
       <WatchDetail
         key={watch.id}
@@ -329,7 +371,8 @@ export default function App() {
         onDeleted={async () => { await reload(); go("/"); }}
         hotels={data.hotels.filter((h) => h.trip_watch_id === watch.id)}
         hotelBest={data.hotelBest}
-        onAddHotel={() => go(`/hotel/new?trip=${watch.id}`)}
+        plan={data.plans.find((p) => p.trip_watch_id === watch.id)}
+        flight={data.flights.find((f) => f.watch_id === watch.id)}
       />
     );
   } else if (tab === "explore") {
@@ -337,79 +380,90 @@ export default function App() {
     screen = <Explore prefs={data.prefs} onWatched={async (id) => { await reload(); go(`/watch/${id}`); }} />;
   } else if (tab === "alerts") {
     title = t("Alerts");
-    screen = <Alerts alerts={data.alerts} onChanged={reload} autoDays={data.prefs?.alert_auto_dismiss_days} />;
+    screen = <Alerts alerts={data.alerts} watches={data.watches} onChanged={reload} autoDays={data.prefs?.alert_auto_dismiss_days} />;
   } else if (tab === "settings") {
-    title = t("Settings");
-    screen = data.prefs ? <Settings prefs={data.prefs} onSaved={reload} onSignOut={signOut} /> : <Spinner />;
+    title = settingsTitle(parts[1]);
+    screen = data.prefs ? <Settings page={parts[1]} prefs={data.prefs} onSaved={reload} onSignOut={signOut} /> : <Spinner />;
   } else {
     screen = (
-      <Radar
+      <Home
         watches={data.watches}
         best={data.best}
         byStops={data.byStops}
         daily={data.daily}
         prefs={data.prefs}
-        lastRun={data.lastRun}
-        onOpen={(id) => go(`/watch/${id}`)}
-        onAdd={() => go("/new")}
         hotels={data.hotels}
         hotelBest={data.hotelBest}
-        onOpenHotel={(id) => go(`/hotel/${id}`)}
-        onAddHotel={() => go("/hotel/new")}
+        plans={data.plans}
+        flights={data.flights}
       />
     );
   }
 
-  const NavItem = ({ to, label, icon, badge }: { to: string; label: string; icon: string; badge?: number }) => {
-    const active = to === "/" ? !["alerts", "settings", "explore", "plan"].includes(tab) : tab === to.slice(1);
-    return (
-      <a
-        href={`#${to}`}
-        className={`relative flex flex-1 flex-col items-center gap-0.5 py-2 text-xs font-medium ${
-          active ? "text-brand-700 dark:text-brand-500" : "text-slate-500"
-        }`}
-      >
-        <span className="text-xl leading-none" aria-hidden>
-          {icon}
-        </span>
-        {label}
-        {!!badge && (
-          <span className="absolute right-[30%] top-1 rounded-full bg-red-600 px-1.5 text-[10px] text-white">{badge}</span>
-        )}
-      </a>
-    );
-  };
+  const root = !parts[0] || ["alerts", "explore"].includes(parts[0]) || (["plan", "settings"].includes(parts[0]) && !parts[1]);
+  const known = root || hero || !!title;
+  const home = !known || !parts[0];
+  const nav: { to: string; label: string; icon: IconName; badge?: number }[] = [
+    { to: "/", label: t("Trips"), icon: "home" },
+    { to: "/explore", label: t("Explore"), icon: "compass" },
+    { to: "/plan", label: t("Plans"), icon: "map" },
+    { to: "/alerts", label: t("Alerts"), icon: "bell", badge: unread },
+    { to: "/settings", label: t("Settings"), icon: "gear" },
+  ];
+  const showNav = root || home;
+  const spinner = loading && loaded && <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-brand-600" role="status" aria-label={t("Loading")} />;
 
-  const isRoot = !parts[0] || ["alerts", "settings", "radar", "explore"].includes(parts[0]) || (parts[0] === "plan" && !parts[1]);
   return (
-    <div className="mx-auto min-h-screen max-w-xl pb-24">
-      <header className="sticky top-0 z-20 flex items-center gap-2 bg-slate-50/90 px-4 pb-2 pt-[max(env(safe-area-inset-top),0.75rem)] backdrop-blur dark:bg-[#0b1220]/90">
-        {!isRoot && (
-          <button className="-ml-2 rounded-lg px-2 py-1 text-2xl leading-none" aria-label={t("Back")} onClick={() => history.back()}>
-            ‹
+    <div className={`mx-auto flex min-h-screen max-w-xl flex-col ${showNav ? "pb-28" : "pb-4"}`}>
+      {hero && loaded ? (
+        <div className="fixed inset-x-0 top-0 z-30 mx-auto flex max-w-xl items-center justify-between px-4 pt-[max(env(safe-area-inset-top),0.75rem)]">
+          <button className="flex h-11 w-11 items-center justify-center rounded-full bg-white/90 text-slate-900 shadow-sm backdrop-blur" aria-label={t("Back")} onClick={back}>
+            <Icon name="back" />
           </button>
-        )}
-        <h1 className="flex-1 text-xl font-bold">{title}</h1>
-        {loading && <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-brand-600" />}
-        {tab !== "settings" && tab !== "explore" && parts[0] !== "new" && parts[0] !== "hotel" && parts[0] !== "plan" && !parts[2] && (
-          <button className="btn-primary px-3 py-1.5 text-sm" onClick={() => go("/new")}>
-            {t("+ Route")}
-          </button>
-        )}
-      </header>
-      <main className="space-y-3 px-4">
+          {loading && <span className="rounded-full bg-white/90 p-2.5">{spinner}</span>}
+        </div>
+      ) : (
+        !home && (
+          <header className="sticky top-0 z-20 flex items-center gap-2 bg-slate-50/90 px-4 pb-2 pt-[max(env(safe-area-inset-top),0.75rem)] backdrop-blur dark:bg-slate-950/90">
+            {!root && (
+              <button className="-ml-2 flex h-11 w-11 items-center justify-center rounded-full" aria-label={t("Back")} onClick={back}>
+                <Icon name="back" />
+              </button>
+            )}
+            <h1 className={`flex-1 font-bold tracking-tight ${root ? "py-1.5 text-[28px] leading-tight" : "text-lg"}`}>{title}</h1>
+            {spinner}
+          </header>
+        )
+      )}
+      <main className={`flex-1 space-y-4 px-4 ${home ? "pt-[max(env(safe-area-inset-top),1rem)]" : ""}`}>
         <ErrorBox error={error} />
         {screen}
       </main>
-      <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur dark:border-slate-800 dark:bg-slate-950/95">
-        <div className="mx-auto flex max-w-xl">
-          <NavItem to="/" label={t("Radar")} icon="◎" />
-          <NavItem to="/explore" label={t("Explore")} icon="✈︎" />
-          <NavItem to="/plan" label={t("Plans")} icon="🗺︎" />
-          <NavItem to="/alerts" label={t("Alerts")} icon="🔔" badge={unread} />
-          <NavItem to="/settings" label={t("Settings")} icon="⚙︎" />
-        </div>
-      </nav>
+      {showNav && (
+        <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200/70 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
+          <div className="mx-auto flex max-w-xl">
+            {nav.map((n) => {
+              const active = n.to === "/" ? home : !home && tab === n.to.slice(1);
+              return (
+                <a
+                  key={n.to}
+                  href={`#${n.to}`}
+                  aria-current={active ? "page" : undefined}
+                  className={`flex flex-1 flex-col items-center gap-0.5 pb-2 pt-2 text-xs font-semibold ${active ? "text-brand-700 dark:text-brand-500" : "text-slate-500 dark:text-slate-400"}`}
+                >
+                  <span className={`relative flex h-8 w-14 items-center justify-center rounded-full ${active ? "bg-brand-50 dark:bg-brand-900" : ""}`}>
+                    <Icon name={n.icon} className="h-6 w-6" />
+                    {!!n.badge && (
+                      <span className="absolute right-1.5 top-0 min-w-4.5 rounded-full bg-mango-400 px-1 text-center text-[11px] font-bold leading-[18px] text-slate-950">{n.badge}</span>
+                    )}
+                  </span>
+                  {n.label}
+                </a>
+              );
+            })}
+          </div>
+        </nav>
+      )}
     </div>
   );
 }

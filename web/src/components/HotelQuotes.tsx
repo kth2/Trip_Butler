@@ -118,14 +118,14 @@ export function HotelQuotes({
                     {q.currency !== "MYR" && <div className="hint">{money(q.price_total, q.currency)}</div>}
                   </div>
                 </div>
-                {cmp && <p className={`mt-1 ${cheaper ? "text-emerald-700 dark:text-emerald-400" : "hint"}`}>{cmp}</p>}
+                {cmp && <p className={`mt-1 ${cheaper ? "font-medium text-brand-700 dark:text-brand-500" : "hint"}`}>{cmp}</p>}
                 <div className="mt-1 flex gap-4">
                   {q.url && (
-                    <a className="hint underline" href={q.url} target="_blank" rel="noreferrer">
-                      {t("Open ↗")}
+                    <a className="link py-1" href={q.url} target="_blank" rel="noreferrer">
+                      {t("Open")}
                     </a>
                   )}
-                  <button className="hint underline" onClick={() => remove(q.id)}>
+                  <button className="link py-1" onClick={() => remove(q.id)}>
                     {t("Remove")}
                   </button>
                 </div>
@@ -178,7 +178,7 @@ export function HotelQuotes({
         </div>
       ) : (
         <button className="btn-ghost w-full" onClick={() => setOpen(true)}>
-          + Add a price I found
+         {t("Add a price I found")}
         </button>
       )}
       <ErrorBox error={error} />

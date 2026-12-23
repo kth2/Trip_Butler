@@ -1,4 +1,4 @@
-import { getLang, t, tn } from "./i18n";
+import { getLang, locale, t, tn } from "./i18n";
 
 export function money(value: number | null | undefined, currency = "MYR"): string {
   if (value === null || value === undefined || Number.isNaN(Number(value))) return "–";
@@ -15,6 +15,18 @@ export function day(iso: string | null | undefined, withYear = true): string {
   const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
   if (getLang() !== "en") return `${withYear ? `${y}年` : ""}${m}月${d}日`;
   return `${d} ${MONTHS[m - 1]}${withYear ? ` ${y}` : ""}`;
+}
+
+/** "Wednesday" / "Wed", 0 being Sunday. */
+export function weekdayName(d: number, short = false): string {
+  // 4 January 2026 was a Sunday.
+  return new Date(Date.UTC(2026, 0, 4 + d)).toLocaleDateString(locale(), { weekday: short ? "short" : "long", timeZone: "UTC" });
+}
+
+/** "Wed 23 Dec" / "12月23日 周三". */
+export function dayWithWeekday(iso: string): string {
+  const w = weekdayName(new Date(`${iso.slice(0, 10)}T00:00:00Z`).getUTCDay(), true);
+  return getLang() === "en" ? `${w} ${day(iso, false)}` : `${day(iso, false)} ${w}`;
 }
 
 export function tripDates(depart: string, ret: string | null): string {

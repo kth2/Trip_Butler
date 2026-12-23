@@ -30,6 +30,8 @@ REASONS: list[tuple[str, str, str]] = [
     (r"Over your budget of (\S+)\.", "超出你的预算 {1}。", "超出你的預算 {1}。"),
     (r"In the cheapest (\d+)% seen, so: Buy\.", "属于已见最便宜的 {1}%，所以：买。", "屬於已見最便宜的 {1}%，所以：買。"),
     (r"Not in the cheapest (\d+)% yet, so: Wait\.", "还不在最便宜的 {1}% 之内，所以：等。", "還不在最便宜的 {1}% 之內，所以：等。"),
+    (r"Below Google's usual (\S+) to (\S+) for these dates, so: Buy\.", "低于 Google 上这些日期平常的 {1} 至 {2}，所以：买。",
+     "低於 Google 上這些日期平常的 {1} 至 {2}，所以：買。"),
     (r"Added (\S+) for checked bags \((\d+) x (\d+) traveller\(s\) x (\d+) flight\(s\) at (\S+)\)",
      "托运行李加 {1}（{2} 件 × {3} 位旅客 × {4} 段航班，每件 {5}）", "託運行李加 {1}（{2} 件 × {3} 位旅客 × {4} 段航班，每件 {5}）"),
     (r"Added (\S+) for (\d+) stop\(s\) \(Settings: cost of each stop\)", "转机 {2} 次加 {1}（设置：每次转机的代价）",

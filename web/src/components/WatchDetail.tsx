@@ -2,9 +2,11 @@ import { useEffect, useState } from "react";
 import { searchActive, searchPending, startCollector } from "../lib/collector";
 import { airlinesLabel, day, duration, money, nightsBetween, stopsLabel, tripDates } from "../lib/format";
 import { must, supabase } from "../lib/supabase";
-import type { BestByStops, BestCurrent, DailyPrice, HotelBest, HotelWatch, Observation, Preferences, TripFlight, TripPlan, Watch } from "../lib/types";
+import type { BestByStops, BestCurrent, DailyPrice, HotelBest, HotelWatch, Observation, Preferences, PriceInsight, TripFlight, TripPlan, Watch } from "../lib/types";
 import { hotelLabel, hotelPrice, stayDates } from "./HotelDetail";
+import { BuyTime } from "./BuyTime";
 import { PriceChart } from "./PriceChart";
+import { historyDays, insightFor } from "../lib/buytime";
 import { airlineRuleText } from "./AirlinePicker";
 import { countdown, group, routeLabel, tripTitle, tripWhen } from "../lib/trip";
 import { Icon } from "./icons";
@@ -49,6 +51,8 @@ export function WatchDetail({
   onDeleted: () => void;
 }) {
   const [daily, setDaily] = useState<DailyPrice[] | null>(null);
+  const [insights, setInsights] = useState<PriceInsight[]>([]);
+  const [chart, setChart] = useState<"mine" | "google">("mine");
   const [fares, setFares] = useState<Observation[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -63,8 +67,13 @@ export function WatchDetail({
     let live = true;
     (async () => {
       try {
+        const [detailed, seen] = await Promise.all([
+          supabase().from("watch_day_best").select("*").eq("watch_id", watch.id).order("day_myt"),
+          supabase().from("watch_price_insights").select("*").eq("watch_id", watch.id).order("observed_at", { ascending: false }),
+        ]);
+        // Before the database update these don't exist yet; the plain daily prices do.
         const d = must(
-          await supabase().from("watch_price_daily").select("*").eq("watch_id", watch.id).order("day_myt"),
+          detailed.error ? await supabase().from("watch_price_daily").select("*").eq("watch_id", watch.id).order("day_myt") : detailed,
         ) as DailyPrice[];
         const recent = must(
           await supabase()
@@ -80,6 +89,7 @@ export function WatchDetail({
         const latest = recent.filter((o) => o.run_id === run).sort((a, b) => a.price - b.price);
         if (live) {
           setDaily(d);
+          setInsights((seen.error ? [] : seen.data) as PriceInsight[]);
           setFares(latest);
         }
       } catch (e) {
@@ -160,6 +170,10 @@ export function WatchDetail({
   };
 
   const people = group(watch, prefs);
+  // Google's own daily prices for the dates of the fare on offer, else for the dates searched last.
+  const insight = insightFor(best, insights) ?? insights[0];
+  const google = insight ? historyDays(insight, people.seats ?? people.people) : [];
+  const onGoogle = chart === "google" && google.length > 1;
   const rule = airlineRuleText(watch.airlines_only ?? prefs?.airlines_only, watch.airlines_blocked ?? prefs?.airlines_blocked);
   const title = tripTitle(watch);
   const left = watch.booked_at && flight?.booked ? countdown(flight.depart_date) : null;
@@ -313,8 +327,34 @@ export function WatchDetail({
         </Section>
       )}
 
-      <Section title={t("Cheapest price per day")} note={t("Lowest fare found on each day I checked.")}>
-        {daily === null ? <Spinner /> : <PriceChart daily={daily} budget={budget} />}
+      {best && !watch.booked_at && (
+        <BuyTime best={best} insights={insights} seats={people.seats ?? people.people} budget={budget} alertsOn={prefs?.alerts_enabled ?? true} />
+      )}
+
+      <Section
+        title={t("Cheapest price per day")}
+        note={
+          onGoogle
+            ? t("Google's daily price for {dates}, as of {day}.", { dates: tripDates(insight.depart_date, insight.return_date), day: day(insight.observed_at, false) })
+            : t("Lowest fare found on each day I checked.")
+        }
+      >
+        {google.length > 1 && (
+          <div className="flex gap-2">
+            {([["mine", t("My checks")], ["google", t("Google, past {n} days", { n: google.length })]] as const).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={(k === "google") === onGoogle}
+                className={`chip ${(k === "google") === onGoogle ? "bg-brand-700 text-white ring-brand-700" : "ring-slate-200 dark:ring-slate-700"}`}
+                onClick={() => setChart(k)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+        {daily === null ? <Spinner /> : <PriceChart key={chart} daily={onGoogle ? google : daily} budget={budget} />}
       </Section>
 
       {fares.length > 0 && (

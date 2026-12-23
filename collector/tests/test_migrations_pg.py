@@ -242,6 +242,23 @@ def test_chart_only_uses_the_current_group(psql):
         psql(f"update preferences set adults = {old} where id = 1")
 
 
+def test_day_details_and_price_insights(psql):
+    wid = psql("insert into watches (destination, origins, adults) values ('ICN', '{KUL}', 1) returning id").splitlines()[0]
+    old = json.dumps({"price_insights": {"lowest_price": 900, "typical_price_range": [950, 1300], "price_history": [[1766000000, 990]]}})
+    new = json.dumps({"price_insights": {"lowest_price": 800, "typical_price_range": [950, 1300], "price_history": [[1766000000, 990], [1766086400, 800]]}})
+    for depart, price, raw, at in [("2099-03-10", 900, old, "2026-12-18T05:00:00Z"), ("2099-03-10", 1000, old, "2026-12-18T05:00:00Z"),
+                                   ("2099-03-10", 800, new, "2026-12-19T05:00:00Z"), ("2099-03-12", 850, "{}", "2026-12-19T06:00:00Z"),
+                                   ("2020-03-10", 1200, new, "2026-12-20T05:00:00Z")]:
+        psql(f"insert into flight_observations (watch_id, source, origin, destination, trip_type, depart_date, adults, cabin, price, currency, raw, observed_at) "
+             f"values ('{wid}', 'serpapi', 'KUL', 'ICN', 'round_trip', '{depart}', 1, 'economy', {price}, 'MYR', '{raw}', '{at}')")
+    assert psql(f"select string_agg(day_myt || ' ' || min_price::int || ' ' || fares || ' ' || depart_date, ', ' order by day_myt) "
+                f"from watch_day_best where watch_id = '{wid}'") == \
+        "2026-12-18 900 2 2099-03-10, 2026-12-19 800 2 2099-03-10, 2026-12-20 1200 1 2020-03-10"
+    # Latest search per travel dates, and only dates still ahead.
+    assert psql(f"select price::int || ' ' || lowest_price || ' ' || typical_low || ' ' || typical_high || ' ' || jsonb_array_length(price_history) "
+                f"from watch_price_insights where watch_id = '{wid}'") == "800 800 950 1300 2"
+
+
 def test_explore_tables_and_check_now(psql):
     assert psql(as_user(OWNER, "insert into explore_requests (depart_from, depart_to, budget_myr) values ('2027-03-01','2027-03-31',1500) returning status")).splitlines()[-1] == "pending"
     assert psql(as_user(STRANGER, "select count(*) from explore_requests")).splitlines()[-1] == "0"

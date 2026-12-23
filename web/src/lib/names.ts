@@ -65,6 +65,7 @@ export interface NamedAirport {
   iata_code: string;
   name: string;
   municipality?: string | null;
+  country_code?: string;
   name_zh_hans?: string | null;
   name_zh_hant?: string | null;
   city_zh_hans?: string | null;
@@ -92,6 +93,11 @@ export function rememberAirports(list: NamedAirport[]): void {
 export function cityOf(code: string | null | undefined): string | null {
   const a = code ? known.get(code) : undefined;
   return a ? airportCity(a) : null;
+}
+
+/** The country code of an airport, when the airport has been loaded. */
+export function countryOf(code: string | null | undefined): string | null {
+  return (code && known.get(code)?.country_code) || null;
 }
 
 /** The English city name for an airport code, for looking things up in English sources. */

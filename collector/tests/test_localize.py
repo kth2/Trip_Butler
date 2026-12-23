@@ -23,6 +23,11 @@ def test_every_engine_reason_has_a_translation():
             assert localize.reason(r, "zh-Hans") != r, r
 
 
+def test_usual_price_reason_has_a_translation():
+    r = "Below Google's usual RM1,300 to RM1,800 for these dates, so: Buy."
+    assert localize.reason(r, "zh-Hans") == "低于 Google 上这些日期平常的 RM1,300 至 RM1,800，所以：买。"
+
+
 def test_alert_text_in_chinese():
     o = {"depart_date": "2027-03-10", "return_date": "2027-03-15", "origin": "KUL", "destination": "TPE", "price": 900,
          "airlines": ["AirAsia X"]}

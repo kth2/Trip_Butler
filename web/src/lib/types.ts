@@ -174,6 +174,30 @@ export interface DailyPrice {
   min_price: number;
   currency: string;
   fares: number;
+  /** The fare behind the price (watch_day_best); missing for hotels and Google's history. */
+  origin?: string | null;
+  depart_date?: string | null;
+  return_date?: string | null;
+  airlines?: string[] | null;
+  airline_names?: string[] | null;
+  stops?: number | null;
+}
+
+/** What Google said about the price of one pair of travel dates (watch_price_insights). */
+export interface PriceInsight {
+  watch_id: string;
+  origin: string;
+  depart_date: string;
+  return_date: string | null;
+  observed_at: string;
+  /** Cheapest fare kept from the same search (group total). */
+  price: number;
+  currency: string;
+  lowest_price: number;
+  typical_low: number | null;
+  typical_high: number | null;
+  /** [unix seconds, price] per day, about 60 days. */
+  price_history: [number, number][] | null;
 }
 
 export interface Observation extends BookingInfo {

@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from butler_collector.engine import adjusted_price, score_and_alert, score_observation, should_alert
+from butler_collector.engine import adjusted_price, score_and_alert, score_observation, should_alert, usual_ranges
 from butler_collector.push import WebPusher, ensure_keys
 from conftest import DB_DEFAULT_PREFERENCES as PREFS
 
@@ -90,7 +90,7 @@ def test_score_and_alert_writes_scores_and_one_alert_with_push(store):
     alert = result["alert"]
     assert alert["price"] == 330 and alert["observation_id"] == new[0]["id"]
     assert "Buy: KUL→BKK RM330 (Bangkok)" == alert["title"]
-    assert alert["score_id"] == store.score_id(new[0]["id"], "v1")
+    assert alert["score_id"] == store.score_id(new[0]["id"], "v2")
     assert len(sent) == 1 and store.alerts[0]["push_sent"] == 1
     # Same fare again right away: no second alert.
     again = store.insert_observations([obs(330)])
@@ -194,3 +194,35 @@ def test_real_push_signing_accepts_the_app_address(store, monkeypatch):
     store.subs = [{"id": "s1", "endpoint": "https://fcm.googleapis.com/fcm/send/abc", "p256dh": p256dh, "auth": auth}]
     assert WebPusher(store).send({"title": "x"}) == 1
     assert "vapid" in calls[0]["Authorization"].lower()
+
+
+def with_insights(price, low=600, high=900, lowest=None, **kw):
+    return obs(price, raw={"price_insights": {"lowest_price": lowest or price, "typical_price_range": [low, high]}}, **kw)
+
+
+def test_below_googles_usual_price_is_a_buy_on_a_new_route(store):
+    w = store.add_watch(destination="BKK", name="Bangkok")
+    new = store.insert_observations([with_insights(550), with_insights(620, lowest=550, rank_in_search=2)])
+    result = score_and_alert(store, store.get_preferences(), w["id"], "Bangkok", None, new, NOW)
+    assert result["alert"]["price"] == 550
+    assert "Below Google's usual RM600 to RM900 for these dates, so: Buy." in result["alert"]["body"]
+    # The dearer fare of the same search is inside the usual range.
+    assert store.scores[(new[1]["id"], "v2")]["verdict"] == "not_enough_data"
+
+
+def test_usual_price_respects_budget_and_replaces_wait():
+    hist = history(range(300, 600, 10))
+    s = score_observation(obs(500), hist, PREFS, None, usual=(520, 700))
+    assert s.verdict == "buy" and not any("Wait" in r for r in s.reasons)
+    assert score_observation(obs(500), hist, PREFS, 450, usual=(520, 700)).verdict == "wait"
+    assert score_observation(obs(520), hist, PREFS, None, usual=(520, 700)).verdict == "wait"
+
+
+def test_usual_range_is_read_in_group_terms():
+    total = with_insights(1200, low=1300, high=1800, lowest=1200, adults=2)
+    each = with_insights(1200, low=650, high=900, lowest=600, adults=2)
+    assert list(usual_ranges([total]).values()) == [(1300, 1800)]
+    assert list(usual_ranges([each]).values()) == [(1300, 1800)]
+    # A dearer fare first in the list doesn't confuse the group check.
+    assert list(usual_ranges([with_insights(2400, low=1300, high=1800, lowest=1200, adults=2), total]).values()) == [(1300, 1800)]
+    assert usual_ranges([obs(500), obs(500, raw={"price_insights": {}})]) == {}

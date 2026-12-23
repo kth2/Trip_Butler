@@ -21,6 +21,10 @@ Rules (all numbers come from preferences):
   6. Target price: when a route has one and the adjusted price is at or under
      it, the verdict is Buy straight away, even on the very first search with
      no history yet. The target is your own line, so it wins over rule 5.
+  7. Usual price: when the search came with Google's usual price range for
+     the same travel dates, a fare below that range and within budget is a Buy
+     too. It compares the exact dates over about 60 days, so it works on a new
+     route and catches a special offer the day it shows up.
 
 Scores are written to flight_scores (never to the observations), tagged with
 ENGINE_VERSION, so changing the rules means re-running, not migrating.
@@ -28,6 +32,7 @@ ENGINE_VERSION, so changing the rules means re-running, not migrating.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -35,7 +40,7 @@ from typing import Any
 from butler_collector import localize
 from butler_collector.models import airlines_allowed
 
-ENGINE_VERSION = "v1"
+ENGINE_VERSION = "v2"
 
 
 def fmt_myr(x: float) -> str:
@@ -112,14 +117,60 @@ def score_observation(
     prefs: dict[str, Any],
     budget_myr: float | None,
     target_myr: float | None = None,
+    usual: tuple[float, float] | None = None,
 ) -> Score:
     s = _score_by_history(o, comparables, prefs, budget_myr)
+    _apply_usual(o, s, budget_myr, usual)
     if target_myr is None or s.adjusted_price_myr is None or s.adjusted_price_myr > target_myr:
         return s
     s.reasons.append(f"At or under your target of {fmt_myr(target_myr)}, so: Buy.")
     s.verdict = "buy"
     s.target_hit = True
     return s
+
+
+def _apply_usual(o: dict[str, Any], s: Score, budget_myr: float | None, usual: tuple[float, float] | None) -> None:
+    """Rule 7: below Google's usual range for these dates is a Buy."""
+    if usual is None or s.adjusted_price_myr is None or s.verdict == "buy" or float(o["price"]) >= usual[0]:
+        return
+    if budget_myr is not None and s.adjusted_price_myr > budget_myr:
+        return
+    s.reasons = [r for r in s.reasons if not r.endswith((", so: Wait.", "needed before a verdict."))]
+    s.reasons.append(f"Below Google's usual {fmt_myr(usual[0])} to {fmt_myr(usual[1])} for these dates, so: Buy.")
+    s.verdict = "buy"
+    s.confidence = "high" if s.confidence == "high" else "medium"
+
+
+def usual_ranges(observations: list[dict[str, Any]]) -> dict[tuple, tuple[float, float]]:
+    """Google's usual price range for each search in this check, in the same
+    terms as our prices (for the whole group).
+
+    Google's own lowest price from the search tells whether its figures are
+    for the group or per seat: the nearer of the two is used.
+    """
+    cheapest: dict[tuple, dict[str, Any]] = {}
+    for o in observations:
+        key = search_key(o)
+        if key not in cheapest or float(o["price"]) < float(cheapest[key]["price"]):
+            cheapest[key] = o
+    out = {}
+    for key, o in cheapest.items():
+        insights = (o.get("raw") or {}).get("price_insights") or {}
+        try:
+            low, high = (float(x) for x in insights["typical_price_range"])
+            ratio = float(o["price"]) / float(insights["lowest_price"])
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            continue
+        if low <= 0 or ratio <= 0:
+            continue
+        seats = int(o["adults"]) + int(o.get("children") or 0) + int(o.get("infants_in_seat") or 0)
+        scale = min((1, seats), key=lambda n: abs(math.log(ratio / n)))
+        out[key] = (low * scale, high * scale)
+    return out
+
+
+def search_key(o: dict[str, Any]) -> tuple:
+    return o["origin"], o["destination"], str(o["depart_date"])[:10], str(o.get("return_date") or "")[:10]
 
 
 def _score_by_history(
@@ -220,6 +271,7 @@ def score_and_alert(
     since = now - timedelta(days=int(prefs["history_days"]))
     cache: dict[tuple, list[dict[str, Any]]] = {}
     scores: list[tuple[dict[str, Any], Score]] = []
+    usual = usual_ranges(observations)
     for o in observations:
         key = comparable_key(o)
         if key not in cache:
@@ -229,7 +281,8 @@ def score_and_alert(
             if only or blocked:
                 found = [c for c in found if airlines_allowed(c.get("airlines"), only, blocked)]
             cache[key] = found
-        scores.append((o, score_observation(o, cache[key], prefs, budget_myr, target_myr)))
+        scores.append((o, score_observation(o, cache[key], prefs, budget_myr, target_myr,
+                                            usual.get(search_key(o)))))
 
     store.upsert_scores([s.row() for _, s in scores])
 

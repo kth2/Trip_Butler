@@ -11,6 +11,11 @@ export interface ChartGeometry {
   budgetY: number | null;
 }
 
+/** The point closest to an x position (where a finger landed). */
+export function nearestPoint(points: Point[], x: number): number {
+  return points.reduce((best, p, i) => (Math.abs(p.x - x) < Math.abs(points[best].x - x) ? i : best), 0);
+}
+
 /** Map daily prices to SVG coordinates. Pure, so it can be tested. */
 export function buildChart(
   prices: number[],

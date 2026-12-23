@@ -21,7 +21,8 @@ This repository follows the [architecture and build plan](https://claude.ai/arti
 | --- | --- | --- |
 | Database | `supabase/migrations/` | Settings, watches, raw `flight_observations`, separate `flight_scores`, alerts, push subscriptions, sign-in lock |
 | Collector | `collector/` (Python) | Runs [fli](https://github.com/punitarani/fli) (Google Flights) for each due watch, SerpApi as an optional fallback, then the value engine and alerts |
-| Value engine | `collector/src/butler_collector/engine.py` | Fixed arithmetic: adjusted price, percentile against that route and month's history, Buy / Wait / Not enough data |
+| Value engine | `collector/src/butler_collector/engine.py` | Fixed arithmetic: adjusted price, percentile against that route and month's history, Buy / Wait / Not enough data. A fare below Google's usual range for the same dates is a Buy from the first check |
+| When to buy | `web/src/lib/buytime.ts` | Book-by date, cheapest weekday from Google's 60-day price history, known sale days in the next 30 days. MATTA Fair dates are listed there and need adding each year |
 | App | `web/` (React PWA) | Trips home, trip, hotel and day-plan screens with photos of the place (bundled Commons photos in `web/public/photos`, credited in `web/src/lib/photos.json`; other places from Wikipedia at run time), alerts, settings, Web Push |
 | Schedules | `.github/workflows/` | Hourly collection, weekly airport refresh, app publishing, one-tap setup |
 

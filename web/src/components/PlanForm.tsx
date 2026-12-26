@@ -1,12 +1,13 @@
 import { t, tn } from "../lib/i18n";
 import { useEffect, useState } from "react";
 import { nameKey } from "../lib/booking";
-import { addPopularity, guidePlaces } from "../lib/guidebook";
-import { arrangeDays, cityGuide, datesBetween, findPlaces, geocode, KINDS, mergePlaces, pointFromText, STYLE_KEYS, STYLES, type Point, type Style } from "../lib/planner";
+import { gatherPlaces } from "../lib/guidebook";
+import { arrangeDays, cityGuide, datesBetween, geocode, KINDS, pointFromText, STYLE_KEYS, STYLES, type Point, type Style } from "../lib/planner";
 import { capacityFromWindows, dayWindows, planDatesFromFlight, type TripFlight } from "../lib/stay";
 import { must, supabase } from "../lib/supabase";
 import type { BestCurrent, HotelBest, HotelProfile, HotelWatch, Preferences, TripPlan, Watch } from "../lib/types";
 import { cityFor } from "./HotelForm";
+import { PlanMap } from "./PlanMap";
 import { saveProfile } from "./HotelLinks";
 import { routeLabel } from "../lib/trip";
 import { askConfirm } from "./Sheet";
@@ -61,13 +62,9 @@ export async function buildPlan(
     base = g;
     if (!baseName || note) baseName = t("{city} centre", { city: f.city });
   }
-  progress(t("Looking for must-sees, day trips and places nearby…"));
-  const [near, listed] = await Promise.allSettled([findPlaces(base, radiusKm, kinds), guidePlaces(f.city, base, kinds)]);
-  if (near.status === "rejected" && (listed.status === "rejected" || !listed.value.places.length)) throw near.reason;
-  progress(t("Ranking places by how well known they are…"));
-  const places = (
-    await addPopularity(mergePlaces(listed.status === "fulfilled" ? listed.value.places : [], near.status === "fulfilled" ? near.value : []))
-  ).slice(0, 100);
+  const found = await gatherPlaces(f.city, base, radiusKm, kinds, progress);
+  if (found.note) note = note ? `${note} ${found.note}` : found.note;
+  const places = found.places;
   progress(t("Getting a short guide…"));
   const guide = await cityGuide(f.city).catch(() => null);
   const dates = datesBetween(f.start_date, f.end_date);
@@ -125,6 +122,23 @@ export function PlanForm({
     style: plan?.style ?? "classic",
   }));
   const [error, setError] = useState<string | null>(null);
+  // Show where the typed city is on the map, so the right one is planned.
+  const [spot, setSpot] = useState<(Point & { label: string }) | null>(null);
+  const [spotError, setSpotError] = useState<string | null>(null);
+  useEffect(() => {
+    const q = f.city.trim();
+    setSpotError(null);
+    if (q.length < 2) return setSpot(null);
+    const timer = setTimeout(() => {
+      geocode(q)
+        .then((g) => {
+          setSpot(g);
+          if (!g) setSpotError(t("Couldn't find \"{city}\" on the map. Try the city's English name.", { city: q }));
+        })
+        .catch(() => setSpot(null));
+    }, 700);
+    return () => clearTimeout(timer);
+  }, [f.city]);
   const [busy, setBusy] = useState<string | null>(null);
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }));
 
@@ -283,9 +297,10 @@ export function PlanForm({
         title={plan ? t("Edit plan") : t("Plan the days")}
         note={t("Must-sees and day trips come from the Wikivoyage guide, places nearby from OpenStreetMap and Wikipedia, best known first. Days are grouped by area. You can change everything after.")}
       >
-        <Field label={t("City or area")}>
+        <Field label={t("City or area")} hint={spot ? t("On the map: {place}", { place: spot.label }) : spotError ?? undefined}>
           <input className="input" placeholder={t("e.g. Taichung")} value={f.city} onChange={(e) => set("city", e.target.value)} />
         </Field>
+        {spot && <PlanMap base={spot} baseLabel={spot.label} height={160} />}
         <div className="grid grid-cols-2 gap-3">
           <Field label={t("First day")}>
             <input className="input" type="date" value={f.start_date} onChange={(e) => set("start_date", e.target.value)} />
@@ -342,10 +357,10 @@ export function PlanForm({
               ))}
             </select>
           </Field>
-          <Field label={t("How far to look")} hint={t("Nearby places. Must-sees and day trips farther out are added anyway.")}>
+          <Field label={t("How far to look")} hint={t("Places over 20 km away become whole-day trips. The guide's must-sees and day trips up to 150 km are always added.")}>
             <select className="input" value={f.radius_km} onChange={(e) => set("radius_km", e.target.value)}>
               <option value="">{t("My default ({n})", { n: `${prefs?.plan_radius_km ?? 8} km` })}</option>
-              {[3, 5, 8, 12, 20, 35].map((n) => (
+              {[3, 5, 8, 12, 20, 35, 50, 80, 150].map((n) => (
                 <option key={n} value={n}>
                   {n} km
                 </option>

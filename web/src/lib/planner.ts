@@ -86,9 +86,15 @@ export function distanceKm(a: Point, b: Point): number {
   return 2 * r * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
+/** OpenStreetMap is searched at most this far; beyond, the guide's must-sees and day trips cover it. */
+export const OSM_MAX_KM = 50;
+
 export function overpassQuery(base: Point, radiusKm: number, kinds: string[], limit = 400): string {
-  const around = `(around:${Math.round(radiusKm * 1000)},${base.lat.toFixed(6)},${base.lon.toFixed(6)})`;
-  const parts = kinds.flatMap((k) => KINDS[k]?.filters ?? []).map((f) => `  nwr${around}${f}["name"];`);
+  const r = Math.min(radiusKm, OSM_MAX_KM);
+  const around = `(around:${Math.round(r * 1000)},${base.lat.toFixed(6)},${base.lon.toFixed(6)})`;
+  // A wide search keeps only well-known places (with a Wikidata entry), or a big city answers thousands.
+  const known = r > 20 ? '["wikidata"]' : "";
+  const parts = kinds.flatMap((k) => KINDS[k]?.filters ?? []).map((f) => `  nwr${around}${f}${f.includes('["wikidata"]') ? "" : known}["name"];`);
   return `[out:json][timeout:25];\n(\n${parts.join("\n")}\n);\nout center tags ${limit};`;
 }
 
@@ -200,10 +206,10 @@ export function orderNearest<T extends Point>(base: Point, items: T[]): T[] {
 
 /** Ways to arrange a stay. Every style uses the same places, ranked differently. */
 export const STYLES = {
-  classic: { label: tk("Classic must-sees"), note: tk("The best-known sights first, with a day trip on longer stays.") },
-  relaxed: { label: tk("Relaxed"), note: tk("One stop fewer a day, close to the hotel, few day trips.") },
-  culture: { label: tk("Culture and history"), note: tk("Museums, temples, old towns and historic sites first.") },
-  nature: { label: tk("Nature and outdoors"), note: tk("Parks, mountains, viewpoints and nature day trips first.") },
+  classic: { label: tk("Classic must-sees"), note: tk("The best-known sights first, with a day trip to a famous place farther out.") },
+  relaxed: { label: tk("Relaxed"), note: tk("Fewer stops a day, all close to the hotel, with parks and markets. A day trip only on long stays.") },
+  culture: { label: tk("Culture and history"), note: tk("Museums, temples, old towns and historic sites, and a historic day trip.") },
+  nature: { label: tk("Nature and outdoors"), note: tk("Parks, zoos, viewpoints and gardens, and a mountain or nature day trip.") },
 } as const;
 export type Style = keyof typeof STYLES;
 export const STYLE_KEYS = Object.keys(STYLES) as Style[];
@@ -218,13 +224,39 @@ export function isDayTrip(p: Place): boolean {
   return p.trip === "day" || p.dist_km > DAY_TRIP_KM;
 }
 
-/** A place's rank in a style. */
+/** Kinds a style looks for first: its places come before any other. */
+export const STYLE_KINDS: Record<Style, string[] | null> = {
+  classic: null,
+  relaxed: null,
+  culture: CULTURE,
+  nature: NATURE,
+};
+
+/** Kinds always fetched, so every style has places to choose from. */
+export const STYLE_FETCH_KINDS = ["sights", "museums", "temples", "parks", "viewpoints", "markets", "nature", "family"];
+
+/** Near the hotel, for the relaxed style. */
+const RELAXED_KM = 6;
+
+/** A place's rank in a style. Themed styles put their kinds first, whatever
+ * the score, so each style gives a really different plan. */
 export function styleScore(p: Place, style: Style): number {
   let s = p.score;
-  if (style === "culture") s += CULTURE.includes(p.kind) ? 3 : -2;
-  if (style === "nature") s += NATURE.includes(p.kind) ? 3 : -2;
-  if (style === "relaxed") s += (["parks", "markets"].includes(p.kind) ? 1 : 0) - Math.min(p.dist_km, 15) * 0.2;
+  const kinds = STYLE_KINDS[style];
+  if (kinds) s += kinds.includes(p.kind) ? 20 : 0;
+  if (style === "relaxed") s += (["parks", "markets"].includes(p.kind) ? 2 : 0) + (p.dist_km <= RELAXED_KM ? 20 : 0) - p.dist_km * 0.3;
   return s;
+}
+
+/** Stops a day in a style: relaxed days have about 40% fewer. */
+export function styleCaps(caps: number[], style: Style): number[] {
+  return style === "relaxed" ? caps.map((c) => (c >= 2 ? Math.max(1, Math.round(c * 0.6)) : c)) : [...caps];
+}
+
+/** How many whole-day trips a stay with this many full days gets. */
+export function dayTripsFor(fullDays: number, style: Style): number {
+  if (style === "relaxed") return fullDays >= 3 ? 1 : 0;
+  return fullDays >= 1 ? Math.max(1, Math.floor((fullDays + 1) / 3)) : 0;
 }
 
 const DAY_TOKENS: [RegExp, number][] = [
@@ -293,13 +325,13 @@ function weekdayOf(date: string): number {
 export function arrangeDays(base: Point, places: Place[], dates: string[], perDay: number, fixedCaps?: number[], style: Style = "classic"): PlanDay[] {
   // Stops per day: from the hours the flights leave free when known, else half on the first and last day.
   const given = fixedCaps && fixedCaps.length === dates.length ? fixedCaps : dayCapacity(dates.length, perDay);
-  const caps = style === "relaxed" ? given.map((c) => (c >= 3 ? c - 1 : c)) : [...given];
+  const caps = styleCaps(given, style);
   const ranked = [...places].sort((a, b) => styleScore(b, style) - styleScore(a, style) || a.dist_km - b.dist_km);
   const days: PlanDay[] = dates.map((date) => ({ date, items: [] }));
 
   // Whole-day trips on full days, spread out across the stay.
   const full = given.map((c, d) => (c >= Math.max(2, Math.ceil(perDay * 0.75)) && (dates.length < 3 || (d > 0 && d < dates.length - 1)) ? d : -1)).filter((d) => d >= 0);
-  const wanted = style === "relaxed" ? (full.length >= 4 ? 1 : 0) : full.length >= 2 ? Math.max(1, Math.floor(full.length / 3)) : 0;
+  const wanted = dayTripsFor(full.length, style);
   const trips: Place[] = [];
   for (const p of ranked) {
     if (trips.length >= wanted) break;
@@ -424,7 +456,8 @@ export function pointFromText(text: string): Point | null {
 // -- network ---------------------------------------------------------------
 
 export async function geocode(q: string, fetcher: typeof fetch = fetch): Promise<(Point & { label: string }) | null> {
-  const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=en&q=${encodeURIComponent(q)}`;
+  const langs = getLang() === "en" ? "en" : getLang() === "zh-Hant" ? "zh-TW,zh,en" : "zh-CN,zh,en";
+  const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=${langs}&q=${encodeURIComponent(q)}`;
   const r = await fetcher(url, { headers: { Accept: "application/json" } });
   if (!r.ok) throw new Error(t("Map search answered {status}", { status: r.status }));
   const j = (await r.json()) as { lat: string; lon: string; display_name: string }[];

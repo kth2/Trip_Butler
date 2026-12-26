@@ -104,12 +104,27 @@ describe("arranging days", () => {
     expect(days[0].items.every((i) => i.slot !== "day")).toBe(true);
   });
   it("gives each style its own plan", () => {
-    const nature = arrangeDays(CHENGDU, [...city, sxd, leshan], dates, 4, undefined, "nature");
+    const mixed = city.map((p, i) => ({ ...p, kind: ["museums", "parks", "temples", "viewpoints"][i % 4] }));
+    const all = [...mixed, sxd, leshan];
+    const plan = (st: "classic" | "relaxed" | "culture" | "nature") => arrangeDays(CHENGDU, all, dates, 4, undefined, st);
+    const ids = (d: ReturnType<typeof plan>) => d.flatMap((x) => x.items.map((i) => i.id)).sort().join();
+    const [classic, relaxed, culture, nature] = (["classic", "relaxed", "culture", "nature"] as const).map(plan);
+    expect(new Set([ids(classic), ids(relaxed), ids(culture), ids(nature)]).size).toBe(4);
+    // Themed styles take their own kinds first, and their own kind of day trip.
+    const has = (d: ReturnType<typeof plan>, kinds: string[]) => mixed.filter((p) => kinds.includes(p.kind)).every((p) => ids(d).includes(p.id));
+    expect(has(culture, ["museums", "temples"])).toBe(true);
+    expect(has(nature, ["parks", "viewpoints"])).toBe(true);
+    expect(has(classic, ["parks", "viewpoints"]) && has(classic, ["museums", "temples"])).toBe(false);
     expect(nature.flatMap((d) => d.items).find((i) => i.slot === "day")?.id).toBe("leshan");
-    const relaxed = arrangeDays(CHENGDU, [...city, sxd, leshan], dates, 4, undefined, "relaxed");
-    expect(relaxed.flatMap((d) => d.items).some((i) => i.slot === "day")).toBe(false);
-    expect(relaxed[2].items.length).toBe(3);
+    expect(culture.flatMap((d) => d.items).find((i) => i.slot === "day")?.id).toBe("sxd");
+    // Relaxed: fewer stops, and no day trip with only two full days.
+    expect(relaxed[1].items.length).toBe(2);
+    expect(arrangeDays(CHENGDU, all, dates.slice(0, 4), 4, undefined, "relaxed").flatMap((d) => d.items).some((i) => i.slot === "day")).toBe(false);
     expect(styleScore({ ...sxd, kind: "museums" }, "culture")).toBeGreaterThan(styleScore({ ...sxd, kind: "parks" }, "culture"));
+  });
+  it("a three-day stay with one full day still gets the famous day trip", () => {
+    const days = arrangeDays(CHENGDU, [...city, sxd], dates.slice(0, 3), 4);
+    expect(days[1].items).toEqual([expect.objectContaining({ id: "sxd", slot: "day" })]);
   });
   it("short stays get no day trip", () => {
     const days = arrangeDays(CHENGDU, [...city, sxd], dates.slice(0, 2), 4);

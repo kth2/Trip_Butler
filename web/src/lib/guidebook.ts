@@ -6,7 +6,8 @@
  * (Sanxingdui is in Chengdu's "Greater Chengdu" list, 40 km away). "Go next"
  * lists places for a day or more away. All free, no account.
  */
-import { distanceKm, kindFromDescription, type Place, type Point } from "./planner";
+import { t } from "./i18n";
+import { distanceKm, findPlaces, kindFromDescription, mergePlaces, STYLE_FETCH_KINDS, type Place, type Point } from "./planner";
 
 export interface Listing {
   name: string;
@@ -211,7 +212,7 @@ async function englishTitle(city: string, fetcher: typeof fetch): Promise<string
 }
 
 /** The markup of several Wikivoyage pages at once. */
-async function pagesText(titles: string[], fetcher: typeof fetch): Promise<{ title: string; text: string }[]> {
+async function pagesText(titles: string[], fetcher: typeof fetch): Promise<{ title: string; text: string; from?: string }[]> {
   if (!titles.length) return [];
   const q = new URLSearchParams({
     action: "query",
@@ -225,11 +226,17 @@ async function pagesText(titles: string[], fetcher: typeof fetch): Promise<{ tit
     titles: titles.slice(0, 50).join("|"),
   });
   const j = (await getJson(`${WV}?${q}`, fetcher)) as {
-    query?: { pages?: { title: string; missing?: boolean; revisions?: { slots?: { main?: { content?: string } } }[] }[] };
+    query?: {
+      normalized?: { from: string; to: string }[];
+      redirects?: { from: string; to: string }[];
+      pages?: { title: string; missing?: boolean; revisions?: { slots?: { main?: { content?: string } } }[] }[];
+    };
   };
+  const from = new Map<string, string>();
+  for (const r of [...(j.query?.normalized ?? []), ...(j.query?.redirects ?? [])]) from.set(r.to, from.get(r.from) ?? r.from);
   return (j.query?.pages ?? [])
     .filter((p) => !p.missing && p.revisions?.[0]?.slots?.main?.content)
-    .map((p) => ({ title: p.title, text: p.revisions![0].slots!.main!.content! }));
+    .map((p) => ({ title: p.title, text: p.revisions![0].slots!.main!.content!, from: from.get(p.title) }));
 }
 
 /** Positions of Wikivoyage (or Wikipedia) articles, by title. */
@@ -252,6 +259,46 @@ async function articlePoints(host: string, titles: string[], fetcher: typeof fet
   return out;
 }
 
+/** Ways a city may be named: as typed, without 市 / "City", "Chengdu (Sichuan)" without the bracket. */
+export function titleGuesses(city: string): string[] {
+  const t = city.trim().replace(/\s+/g, " ");
+  const out = [t, t.replace(/[市县縣区區]$/, ""), t.replace(/\s+(city|municipality|prefecture)$/i, ""), t.replace(/\s*[(（][^)）]*[)）]$/, ""), t.split(/[,，]/)[0].trim()];
+  return [...new Set(out.filter((x) => x.length >= 2))];
+}
+
+/** The page that is a guide to a place, not a redirect stub or a list. */
+function isGuide(text: string): boolean {
+  return /\{\{\s*(guidecity|usablecity|outlinecity|starcity|huge ?city|district|region|guidedistrict|usabledistrict)/i.test(text) || /^==\s*See\s*==/m.test(text);
+}
+
+/** The city's Wikivoyage page: by its name (Chinese names through the Chinese
+ * guide's link), else the nearest guide article to the map point. */
+export async function findGuidePage(city: string, base: Point, fetcher: typeof fetch = fetch): Promise<{ title: string; text: string } | null> {
+  let guesses = titleGuesses(city);
+  if (guesses.some((g) => /[\u3400-\u9fff]/.test(g))) {
+    const en: string[] = [];
+    for (const g of guesses.filter((x) => /[\u3400-\u9fff]/.test(x))) {
+      const e = await englishTitle(g, fetcher).catch(() => null);
+      if (e) {
+        en.push(e);
+        break;
+      }
+    }
+    guesses = [...en, ...guesses];
+  }
+  const pages = await pagesText(guesses, fetcher);
+  const byName = guesses.map((g) => pages.find((p) => p.title.toLowerCase() === g.toLowerCase() || p.from === g)).find((p) => p && isGuide(p.text));
+  if (byName) return { title: byName.title, text: byName.text };
+  // Not found by name: the closest city article to the map point.
+  const q = new URLSearchParams({ action: "query", format: "json", formatversion: "2", origin: "*", list: "geosearch", gscoord: `${base.lat.toFixed(5)}|${base.lon.toFixed(5)}`, gsradius: "10000", gslimit: "10" });
+  const j = (await getJson(`${WV}?${q}`, fetcher).catch(() => null)) as { query?: { geosearch?: { title: string }[] } } | null;
+  const near = (j?.query?.geosearch ?? []).map((g) => g.title).filter((x) => !x.includes("/"));
+  if (!near.length) return null;
+  const found = await pagesText(near.slice(0, 5), fetcher);
+  const best = near.map((n) => found.find((p) => p.title === n)).find((p) => p && isGuide(p.text));
+  return best ? { title: best.title, text: best.text } : null;
+}
+
 export interface GuidePlaces {
   places: Place[];
   title: string | null;
@@ -259,9 +306,7 @@ export interface GuidePlaces {
 
 /** Listings and day trips from the city's Wikivoyage guide, as places. */
 export async function guidePlaces(city: string, base: Point, kinds: string[], fetcher: typeof fetch = fetch): Promise<GuidePlaces> {
-  let title = city.trim();
-  if (/[\u3400-\u9fff]/.test(title)) title = (await englishTitle(title, fetcher).catch(() => null)) ?? title;
-  const [main] = await pagesText([title], fetcher);
+  const main = await findGuidePage(city, base, fetcher);
   if (!main) return { places: [], title: null };
   let listings = parseListings(main.text);
   // Big cities keep their sights on district pages.
@@ -302,7 +347,8 @@ export async function guidePlaces(city: string, base: Point, kinds: string[], fe
       price: l.price,
       blurb: firstSentence(l.content),
       must: true,
-      score: 9 - dist * 0.05,
+      // Until page views come in: a Wikipedia article marks a well-known place; distance matters little.
+      score: 8 + (l.wikipedia ? 1 : 0) - Math.min(dist, 20) * 0.03,
     });
   });
   for (const g of goNext) {
@@ -378,4 +424,26 @@ export async function addPopularity(places: Place[], fetcher: typeof fetch = fet
 export function rankScore(p: Place, views: number): number {
   const fame = Math.log10(views + 1) * 2.2; // 100 views ≈ 4.4, 10,000 ≈ 8.8
   return fame + (p.must ? 2 : 0) - Math.min(p.dist_km, 15) * 0.1;
+}
+
+/** Places for a plan: the guide's must-sees and day trips, places near the base,
+ * ranked by fame. Every kind is fetched, so each style has its own places to pick. */
+export async function gatherPlaces(
+  city: string,
+  base: Point,
+  radiusKm: number,
+  kinds: string[],
+  progress: (msg: string) => void,
+): Promise<{ places: Place[]; note: string | null }> {
+  const all = [...new Set([...kinds, ...STYLE_FETCH_KINDS])];
+  progress(t("Looking for must-sees, day trips and places nearby…"));
+  const [near, listed] = await Promise.allSettled([findPlaces(base, radiusKm, all), guidePlaces(city, base, all)]);
+  const guide = listed.status === "fulfilled" ? listed.value.places : [];
+  if (near.status === "rejected" && !guide.length) throw near.reason;
+  progress(t("Ranking places by how well known they are…"));
+  const places = (await addPopularity(mergePlaces(guide, near.status === "fulfilled" ? near.value : []))).slice(0, 120);
+  const note = guide.length
+    ? null
+    : t("Couldn't read the Wikivoyage guide for {city}, so famous places farther out and day trips may be missing. Try the city's English name, or make the plan again later.", { city });
+  return { places, note };
 }

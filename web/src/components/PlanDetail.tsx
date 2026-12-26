@@ -8,8 +8,10 @@ import { must, supabase } from "../lib/supabase";
 import { capacityFromWindows, dayWindows, type TripFlight } from "../lib/stay";
 import type { Preferences, TripPlan, Watch } from "../lib/types";
 import { cityLabel } from "../lib/trip";
+import type { ShareDoc } from "../lib/share";
 import { Icon } from "./icons";
 import { PlanMap } from "./PlanMap";
+import { SharePlan } from "./SharePlan";
 import { Hero, PhotoCredit, PhotoFill, useCityPhoto, usePlacePhotos } from "./Photo";
 import { askConfirm, askText, Sheet } from "./Sheet";
 import { Chip, Empty, ErrorBox, RowButton, RowGroup, Section } from "./ui";
@@ -75,6 +77,7 @@ export function PlanDetail({
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState<number | null>(null);
   const [custom, setCustom] = useState("");
+  const [sharing, setSharing] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [menu, setMenu] = useState<[number, number] | null>(null);
   const cityPhoto = useCityPhoto({ code: trip?.destination, city: plan.city });
@@ -203,14 +206,45 @@ export function PlanDetail({
   };
 
   const city = cityLabel(plan.city, trip);
+  const title = plan.name || city;
+  const sub = [plan.name && !plan.name.includes(city) ? city : null, `${day(plan.start_date, false)} – ${day(plan.end_date, false)}`, tn(days.length, "{n} day", "{n} days")].filter(Boolean).join(" · ");
+  const dayTag = (i: number) => (days.length > 1 && i === 0 ? t("arrival") : days.length > 1 && i === days.length - 1 ? t("departure") : "");
+  const emptyText = (i: number) => (windows[i]?.note && windows[i].hours < 2 ? t("Travel day.") : null);
+
+  /** The plan as friends get it. `personal` keeps the hotel, flight times and notes in. */
+  const shareDoc = (personal: boolean): ShareDoc => ({
+    title,
+    sub,
+    photo: cityPhoto,
+    hotel: personal && plan.base_name ? { name: plan.base_name, url: placeUrl({ name: plan.base_name, ...base }) } : null,
+    days: days.map((d, di) => ({
+      title: t("Day {n}", { n: di + 1 }),
+      sub: [weekday(d.date), day(d.date, false), dayTag(di)].filter(Boolean).join(" · "),
+      flight: (personal && windows[di]?.note) || null,
+      // The route starts at the hotel, so it gives the hotel away too.
+      route: dayRouteUrl(personal ? base : null, d.items),
+      empty: emptyText(di) ?? t("Free day."),
+      stops: d.items.map((it, i) => {
+        const p = placeOf(it.id);
+        return {
+          slot: it.slot && it.slot !== d.items[i - 1]?.slot ? t(SLOTS[it.slot]) : null,
+          name: placeName(named(it)),
+          lines: [[kindLabel(it.kind), placeSubName(named(it))].filter(Boolean).join(" · "), facts(p).join(" · "), (getLang() === "en" && p?.blurb) || ""].filter(Boolean),
+          note: (personal && it.note) || null,
+          url: placeUrl(it),
+          photo: photoOf(it.id),
+        };
+      }),
+    })),
+  });
   const jump = (i: number) => document.getElementById(`day-${i + 1}`)?.scrollIntoView({ behavior: "smooth" });
 
   return (
     <div className="space-y-4">
       <Hero
         photo={cityPhoto}
-        title={plan.name || city}
-        sub={[plan.name && !plan.name.includes(city) ? city : null, `${day(plan.start_date, false)} – ${day(plan.end_date, false)}`, tn(days.length, "{n} day", "{n} days")].filter(Boolean).join(" · ")}
+        title={title}
+        sub={sub}
       />
       <div className="card relative -mt-10 space-y-3">
         {plan.guide && (
@@ -249,6 +283,10 @@ export function PlanDetail({
             <p className="hint mt-1">{busy ?? t(STYLES[style].note)}</p>
           </div>
         )}
+        <button type="button" className="btn-ghost w-full" onClick={() => setSharing(true)}>
+          <Icon name="share" />
+          {t("Share this plan")}
+        </button>
         {placesNote && <p className="rounded-2xl bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">{placesNote}</p>}
         {note && <p className="rounded-2xl bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">{note}</p>}
       </div>
@@ -281,13 +319,12 @@ export function PlanDetail({
 
       {days.map((d, di) => {
         const route = dayRouteUrl(base, d.items);
-        const tag = days.length > 1 && di === 0 ? t("arrival") : days.length > 1 && di === days.length - 1 ? t("departure") : "";
         return (
           <section key={d.date} id={`day-${di + 1}`} className="scroll-mt-20 space-y-3">
             <div className="flex items-end justify-between gap-3 px-1 pt-2">
               <div>
                 <h2 className="text-xl font-bold">{t("Day {n}", { n: di + 1 })}</h2>
-                <p className="hint">{[weekday(d.date), day(d.date, false), tag].filter(Boolean).join(" · ")}</p>
+                <p className="hint">{[weekday(d.date), day(d.date, false), dayTag(di)].filter(Boolean).join(" · ")}</p>
               </div>
               {route && (
                 <a className="link flex items-center gap-1.5 py-1 text-sm" href={route} target="_blank" rel="noreferrer">
@@ -304,7 +341,7 @@ export function PlanDetail({
                 </span>
               </p>
             )}
-            {d.items.length === 0 && <p className="hint px-1">{windows[di]?.note && windows[di].hours < 2 ? t("Travel day.") : t("Free day. Add a stop below.")}</p>}
+            {d.items.length === 0 && <p className="hint px-1">{emptyText(di) ?? t("Free day. Add a stop below.")}</p>}
             <ol className="card divide-y divide-slate-100 p-0 empty:hidden dark:divide-slate-800">
               {d.items.map((it, i) => {
                 const p = placeOf(it.id);
@@ -394,6 +431,8 @@ export function PlanDetail({
           </section>
         );
       })}
+
+      {sharing && <SharePlan docFor={shareDoc} onClose={() => setSharing(false)} />}
 
       {menu && days[menu[0]]?.items[menu[1]] && (
         <Sheet title={placeName(named(days[menu[0]].items[menu[1]]))} onClose={() => setMenu(null)}>

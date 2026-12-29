@@ -1,5 +1,6 @@
 import { withSiteLanguage } from "./booking";
 import { getLang, t, tk, type Lang } from "./i18n";
+import { script } from "./names";
 
 /** Day-by-day planner: places near the hotel from OpenStreetMap, grouped into days.
  *
@@ -33,6 +34,8 @@ export interface Place {
   price?: string | null;
   /** "day": far enough out to fill a whole day. */
   trip?: "day" | null;
+  /** You searched for it and added it: rearranging the days keeps it. */
+  own?: boolean;
 }
 
 export interface PlanItem {
@@ -98,7 +101,7 @@ export function overpassQuery(base: Point, radiusKm: number, kinds: string[], li
   return `[out:json][timeout:25];\n(\n${parts.join("\n")}\n);\nout center tags ${limit};`;
 }
 
-function kindOf(t: Record<string, string>): string {
+export function kindOf(t: Record<string, string>): string {
   if (t.tourism === "museum" || t.tourism === "gallery") return "museums";
   if (t.tourism === "viewpoint") return "viewpoints";
   if (["zoo", "aquarium", "theme_park"].includes(t.tourism)) return "family";
@@ -415,6 +418,54 @@ export function toItem(p: Place): PlanItem {
   if (p.name_zh) item.name_zh = p.name_zh;
   if (p.local_name) item.local_name = p.local_name;
   return item;
+}
+
+/** The same place in two lists: the same id or article, or a shared name close by. */
+export function samePlace(a: Place, b: Place): boolean {
+  if (a.id === b.id || (a.wiki && a.wiki === b.wiki)) return true;
+  if (distanceKm(a, b) > 1) return false;
+  const names = (p: Place) => [p.name, p.local_name, p.name_zh].filter(Boolean).map((n) => script(n!, "zh-Hans").toLowerCase().trim());
+  const mine = names(a);
+  return names(b).some((n) => mine.includes(n));
+}
+
+/** Above any fame score, so your own places are arranged first. */
+const OWN_SCORE = 1000;
+
+/** The place list with one you searched for added. Returns the entry to use:
+ * a place already listed keeps its id, so it never shows up twice. */
+export function withOwn(places: Place[], p: Place): { places: Place[]; place: Place } {
+  const known = places.find((x) => samePlace(x, p));
+  const place: Place = { ...p, ...(known ?? {}), hours: known?.hours ?? p.hours, wiki: known?.wiki ?? p.wiki, own: true, score: OWN_SCORE };
+  return { places: known ? places.map((x) => (x === known ? place : x)) : [...places, place], place };
+}
+
+/** Arrange the days again and keep the places you added yourself, with their
+ * notes. One that no longer fits by the usual rules goes back on its old day.
+ * Ones you have since taken out of the days are treated like any other place. */
+export function rearrangeKeeping(
+  base: Point,
+  fresh: Place[],
+  old: { places: Place[]; days: PlanDay[] },
+  dates: string[],
+  perDay: number,
+  caps?: number[],
+  style: Style = "classic",
+): { places: Place[]; days: PlanDay[] } {
+  const was = new Map(old.days.flatMap((d, i) => d.items.map((it) => [it.id, { day: i, it }] as const)));
+  const near = (p: Place): Place => ({ ...p, dist_km: Math.round(distanceKm(base, p) * 10) / 10 });
+  const mine = old.places.filter((p) => p.own && was.has(p.id)).map((p) => near({ ...p, score: OWN_SCORE }));
+  const dropped = old.places.filter((p) => p.own && !was.has(p.id)).map((p) => near({ ...p, own: false, score: 5 }));
+  const places = [...mine];
+  for (const p of [...fresh.filter((x) => !x.own), ...dropped]) if (!mine.some((m) => samePlace(m, p)) && !places.some((x) => x.id === p.id)) places.push(p);
+  const days = arrangeDays(base, places, dates, perDay, caps, style);
+  for (const p of mine) {
+    const { day, it } = was.get(p.id)!;
+    const spot = days.flatMap((d) => d.items).find((x) => x.id === p.id);
+    if (spot) spot.note = it.note ?? null;
+    else if (days.length) days[Math.min(day, days.length - 1)].items.push({ ...toItem(p), note: it.note ?? null });
+  }
+  return { places, days };
 }
 
 /** A Google Maps route for one day: hotel, the stops in order, back to the hotel. */

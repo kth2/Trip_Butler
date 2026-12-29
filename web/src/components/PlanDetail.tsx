@@ -3,12 +3,13 @@ import { placeName, placeSubName, script } from "../lib/names";
 import { useState } from "react";
 import { gatherPlaces } from "../lib/guidebook";
 import { day } from "../lib/format";
-import { arrangeDays, closedDays, dayRouteUrl, datesBetween, isDayTrip, KINDS, placeUrl, STYLE_KEYS, STYLES, toItem, type Place, type PlanDay, type PlanItem, type Slot, type Style } from "../lib/planner";
+import { closedDays, dayRouteUrl, datesBetween, isDayTrip, KINDS, placeUrl, rearrangeKeeping, samePlace, STYLE_KEYS, STYLES, toItem, withOwn, type Place, type PlanDay, type PlanItem, type Slot, type Style } from "../lib/planner";
 import { must, supabase } from "../lib/supabase";
 import { capacityFromWindows, dayWindows, type TripFlight } from "../lib/stay";
 import type { Preferences, TripPlan, Watch } from "../lib/types";
 import { cityLabel } from "../lib/trip";
 import type { ShareDoc } from "../lib/share";
+import { AddPlace } from "./AddPlace";
 import { Icon } from "./icons";
 import { PlanMap } from "./PlanMap";
 import { SharePlan } from "./SharePlan";
@@ -52,7 +53,7 @@ function facts(p: Place | undefined): string[] {
   ].filter(Boolean);
 }
 
-function kindLabel(k?: string): string {
+export function kindLabel(k?: string): string {
   return k && KINDS[k] && SHORT_KINDS[k] ? t(SHORT_KINDS[k]) : "";
 }
 
@@ -76,7 +77,6 @@ export function PlanDetail({
   const [days, setDays] = useState<PlanDay[]>(plan.days ?? []);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState<number | null>(null);
-  const [custom, setCustom] = useState("");
   const [sharing, setSharing] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [menu, setMenu] = useState<[number, number] | null>(null);
@@ -127,6 +127,24 @@ export function PlanDetail({
       n[target].items.push(it);
     });
   const remove = (d: number, i: number) => change((n) => void n[d].items.splice(i, 1));
+  /** Add a place found by searching. It joins the plan's places, so its hours and article stay with it. */
+  const addFound = async (d: number, found: Place) => {
+    const { places: list, place } = withOwn(places, found);
+    const next = days.map((x, i) => (i === d ? { ...x, items: [...x.items, toItem(place)] } : x));
+    setPlaces(list);
+    setDays(next);
+    setError(null);
+    try {
+      must(await supabase().from("trip_plans").update({ days: next, places: list, updated_at: new Date().toISOString() }).eq("id", plan.id));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  /** The day a found place is already on, or -1. */
+  const dayOf = (p: Place) => {
+    const ids = new Set([p.id, ...places.filter((x) => samePlace(x, p)).map((x) => x.id)]);
+    return days.findIndex((d) => d.items.some((i) => ids.has(i.id)));
+  };
   const addItem = (d: number, item: PlanItem) => change((n) => void n[d].items.push(item));
   const setNote = async (d: number, i: number) => {
     const cur = days[d].items[i].note ?? "";
@@ -141,7 +159,7 @@ export function PlanDetail({
     const perDay = plan.stops_per_day ?? prefs?.plan_stops_per_day ?? 4;
     const dates = datesBetween(plan.start_date, plan.end_date);
     const caps = flight && prefs ? capacityFromWindows(dayWindows(dates, flight, prefs), perDay, prefs) : undefined;
-    return arrangeDays(base!, from, dates, perDay, caps, s);
+    return rearrangeKeeping(base!, from, { places, days }, dates, perDay, caps, s);
   };
 
   /** Plans made before the guide was used have no must-sees or day trips: look again. */
@@ -150,7 +168,6 @@ export function PlanDetail({
     const radius = plan.radius_km ?? prefs?.plan_radius_km ?? 8;
     const kinds = plan.kinds ?? prefs?.plan_kinds ?? ["sights", "museums", "viewpoints", "parks", "markets", "temples"];
     const got = await gatherPlaces(plan.city, base, radius, kinds, setBusy);
-    setPlaces(got.places);
     setPlacesNote(got.note);
     return got.places;
   };
@@ -162,9 +179,10 @@ export function PlanDetail({
       const from = await freshPlaces(force);
       const next = arranged(s, from);
       setStyle(s);
-      setDays(next);
+      setPlaces(next.places);
+      setDays(next.days);
       setBusy(t("Saving…"));
-      must(await supabase().from("trip_plans").update({ days: next, style: s, places: from, updated_at: new Date().toISOString() }).eq("id", plan.id));
+      must(await supabase().from("trip_plans").update({ days: next.days, style: s, places: next.places, updated_at: new Date().toISOString() }).eq("id", plan.id));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -174,13 +192,13 @@ export function PlanDetail({
 
   const rearrange = async () => {
     if (!base) return;
-    if (!(await askConfirm({ title: t("Arrange the days again?"), body: t("Places are looked up again and spread over the days by area. Your own stops and notes are removed."), yes: t("Rearrange") }))) return;
+    if (!(await askConfirm({ title: t("Arrange the days again?"), body: t("Places are looked up again and spread over the days by area. Places you searched for and added stay; other stops you typed and notes are removed."), yes: t("Rearrange") }))) return;
     apply(style, true);
   };
 
   const restyle = async (s: Style) => {
     if (!base || s === style || busy) return;
-    if (!(await askConfirm({ title: t("Arrange the days in this style?"), body: t("Changes you made to the days are replaced."), yes: t("Rearrange") }))) return;
+    if (!(await askConfirm({ title: t("Arrange the days in this style?"), body: t("Places you searched for and added stay. Other changes to the days are replaced."), yes: t("Rearrange") }))) return;
     apply(s);
   };
 
@@ -195,14 +213,6 @@ export function PlanDetail({
     } catch (e) {
       setError((e as Error).message);
     }
-  };
-
-  const addCustom = (d: number) => {
-    const name = custom.trim();
-    if (!name) return;
-    setCustom("");
-    setAdding(null);
-    addItem(d, { id: `custom/${Date.now()}`, name, kind: "custom" });
   };
 
   const city = cityLabel(plan.city, trip);
@@ -384,53 +394,39 @@ export function PlanDetail({
                 );
               })}
             </ol>
-            {adding === di ? (
-              <div className="card space-y-2">
-                <div className="flex gap-2">
-                  <input
-                    className="input"
-                    placeholder={t("Your own stop, e.g. Dinner at Fengjia market")}
-                    value={custom}
-                    onChange={(e) => setCustom(e.target.value)}
-                    onKeyDown={(e) => e.key === "Enter" && addCustom(di)}
-                  />
-                  <button className="btn-primary px-4" onClick={() => addCustom(di)}>
-                    {t("Add")}
-                  </button>
-                </div>
-                {unused.length > 0 && (
-                  <select
-                    className="input"
-                    value=""
-                    onChange={(e) => {
-                      const p = unused.find((x) => x.id === e.target.value);
-                      if (p) {
-                        addItem(di, toItem(p));
-                        setAdding(null);
-                      }
-                    }}
-                  >
-                    <option value="">{t("…or pick a place nearby")}</option>
-                    {unused.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {placeName(p)} · {p.dist_km} km
-                      </option>
-                    ))}
-                  </select>
-                )}
-                <button className="hint underline" onClick={() => setAdding(null)}>
-                  {t("Cancel")}
-                </button>
-              </div>
-            ) : (
-              <button className="link flex items-center gap-1.5 px-1 py-2 text-sm" onClick={() => setAdding(di)}>
-                <Icon name="plus" className="h-4 w-4" />
-                {t("Add a stop")}
-              </button>
-            )}
+            <button className="link flex items-center gap-1.5 px-1 py-2 text-sm" onClick={() => setAdding(di)}>
+              <Icon name="plus" className="h-4 w-4" />
+              {t("Add a stop")}
+            </button>
           </section>
         );
       })}
+
+      <section className="card space-y-3">
+        <div>
+          <h2 className="text-lg font-bold">{t("Somewhere else in mind?")}</h2>
+          <p className="hint mt-0.5">{t("Type a place or an area that isn't listed. I find it on the map, with the sights around it.")}</p>
+        </div>
+        <button type="button" className="btn-ghost w-full" onClick={() => setAdding(0)}>
+          <Icon name="search" />
+          {t("Search for a place")}
+        </button>
+      </section>
+
+      {adding !== null && (
+        <AddPlace
+          days={days}
+          start={adding}
+          city={plan.city}
+          base={base}
+          unused={unused}
+          dayOf={dayOf}
+          onAdd={addFound}
+          onPick={(d, p) => addItem(d, toItem(p))}
+          onText={(d, name) => addItem(d, { id: `custom/${Date.now()}`, name, kind: "custom" })}
+          onClose={() => setAdding(null)}
+        />
+      )}
 
       {sharing && <SharePlan docFor={shareDoc} onClose={() => setSharing(false)} />}
 

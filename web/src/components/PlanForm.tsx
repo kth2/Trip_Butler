@@ -2,7 +2,7 @@ import { t, tn } from "../lib/i18n";
 import { useEffect, useState } from "react";
 import { nameKey } from "../lib/booking";
 import { gatherPlaces } from "../lib/guidebook";
-import { arrangeDays, cityGuide, datesBetween, geocode, KINDS, pointFromText, STYLE_KEYS, STYLES, type Point, type Style } from "../lib/planner";
+import { cityGuide, datesBetween, geocode, KINDS, pointFromText, rearrangeKeeping, STYLE_KEYS, STYLES, type Place, type PlanDay, type Point, type Style } from "../lib/planner";
 import { capacityFromWindows, dayWindows, planDatesFromFlight, type TripFlight } from "../lib/stay";
 import { must, supabase } from "../lib/supabase";
 import type { BestCurrent, HotelBest, HotelProfile, HotelWatch, Preferences, TripPlan, Watch } from "../lib/types";
@@ -41,6 +41,7 @@ export async function buildPlan(
   flight?: TripFlight,
   prefs?: Preferences | null,
   style: Style = "classic",
+  old: { places: Place[]; days: PlanDay[] } = { places: [], days: [] },
 ): Promise<Partial<TripPlan> & { note: string | null }> {
   let base = f.base_point;
   let baseName = f.base_name;
@@ -64,7 +65,6 @@ export async function buildPlan(
   }
   const found = await gatherPlaces(f.city, base, radiusKm, kinds, progress);
   if (found.note) note = note ? `${note} ${found.note}` : found.note;
-  const places = found.places;
   progress(t("Getting a short guide…"));
   const guide = await cityGuide(f.city).catch(() => null);
   const dates = datesBetween(f.start_date, f.end_date);
@@ -72,10 +72,9 @@ export async function buildPlan(
     base_name: baseName,
     base_lat: base.lat,
     base_lon: base.lon,
-    places,
     guide,
     style,
-    days: arrangeDays(base, places, dates, perDay, flight && prefs ? capacityFromWindows(dayWindows(dates, flight, prefs), perDay, prefs) : undefined, style),
+    ...rearrangeKeeping(base, found.places, old, dates, perDay, flight && prefs ? capacityFromWindows(dayWindows(dates, flight, prefs), perDay, prefs) : undefined, style),
     note,
   };
 }
@@ -239,29 +238,28 @@ export function PlanForm({
       JSON.stringify(plan.kinds ?? null) === JSON.stringify(row.kinds) &&
       f.base !== OTHER &&
       (f.base === CENTRE ? !plan.base_name || plan.base_name.endsWith(" centre") : plan.base_name === f.base);
-    if (plan && !unchanged && !(await askConfirm({ title: t("Find places again?"), body: t("The days are arranged from scratch. Changes you made to them are replaced."), yes: t("Go ahead") }))) return;
+    if (plan && !unchanged && !(await askConfirm({ title: t("Find places again?"), body: t("The days are arranged from scratch. Places you searched for and added stay, unless you change the city. Other changes are replaced."), yes: t("Go ahead") }))) return;
     setBusy(t("Saving…"));
     try {
       if (plan && unchanged) {
         // Only the style changed: arrange the same places again.
         const restyle =
           (plan.style ?? "classic") !== f.style && plan.base_lat !== null && plan.base_lon !== null
-            ? {
-                days: arrangeDays(
-                  { lat: plan.base_lat, lon: plan.base_lon },
-                  plan.places ?? [],
-                  datesBetween(plan.start_date, plan.end_date),
-                  perDay,
-                  flight && prefs ? capacityFromWindows(dayWindows(datesBetween(plan.start_date, plan.end_date), flight, prefs), perDay, prefs) : undefined,
-                  f.style,
-                ),
-              }
-            : {};
-        if (restyle.days && !(await askConfirm({ title: t("Arrange the days in this style?"), body: t("Changes you made to the days are replaced."), yes: t("Rearrange") }))) {
+            ? rearrangeKeeping(
+                { lat: plan.base_lat, lon: plan.base_lon },
+                plan.places ?? [],
+                { places: plan.places ?? [], days: plan.days ?? [] },
+                datesBetween(plan.start_date, plan.end_date),
+                perDay,
+                flight && prefs ? capacityFromWindows(dayWindows(datesBetween(plan.start_date, plan.end_date), flight, prefs), perDay, prefs) : undefined,
+                f.style,
+              )
+            : null;
+        if (restyle && !(await askConfirm({ title: t("Arrange the days in this style?"), body: t("Places you searched for and added stay. Other changes to the days are replaced."), yes: t("Rearrange") }))) {
           setBusy(null);
           return;
         }
-        must(await supabase().from("trip_plans").update({ ...row, ...restyle }).eq("id", plan.id));
+        must(await supabase().from("trip_plans").update({ ...row, ...(restyle ?? {}) }).eq("id", plan.id));
         onSaved(plan.id, null);
         return;
       }
@@ -274,6 +272,8 @@ export function PlanForm({
         flight,
         prefs,
         f.style,
+        // Places you added belong to the city; in another one they'd be out of the way.
+        plan && plan.city === row.city ? { places: plan.places ?? [], days: plan.days ?? [] } : undefined,
       );
       const { note, ...fields } = built;
       // Remember where the hotel is, so the next plan doesn't look it up again.

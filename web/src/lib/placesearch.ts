@@ -102,7 +102,7 @@ export function kindFromChinese(title: string, desc = ""): string | null {
   if (/(站|大[学學]|[学學]校|中[学學]|小[学學]|[医醫]院|公司|政府|[线線]|公路|[机機][场場])$/.test(name)) return null;
   if (/博物[馆館]|美[术術][馆館]|[纪紀]念[馆館]|展[览覽][馆館]/.test(s)) return "museums";
   if (/(寺|[庙廟]|[观觀]|宫|宮|祠|教堂|清真寺|神社|佛塔)$/.test(name)) return "temples";
-  if (/[动動]物[园園]|水族[馆館]|[乐樂][园園]|熊[猫貓]/.test(s)) return "family";
+  if (/[动動]物[园園]|水族[馆館]|[乐樂][园園]|熊[猫貓].*基地/.test(s)) return "family";
   if (/夜市|市[场場]$/.test(name)) return "markets";
   if (/(山|湖|[岛島]|瀑布|溪|峡|峽|[温溫]泉|海[滩灘]|沟|溝|洞)$/.test(name)) return "nature";
   if (/公[园園]|植物[园園]/.test(name)) return "parks";
@@ -142,7 +142,7 @@ export function parseWikiSearch(json: unknown, lang: "en" | "zh", base: Point, q
       lon: c.lon,
       dist_km: round1(dist),
       wiki: `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(p.title.replace(/ /g, "_"))}`,
-      score: hit * 10 + (kind ? 4 : 0) - (p.index ?? 10) * 0.2 - dist * 0.01,
+      score: hit * 10 + (kind ? 4 : 0) - (/(站|station)$/i.test(own) ? 9 : 0) - (p.index ?? 10) * 0.2 - dist * 0.01,
       area: p.description ?? null,
     });
   }
@@ -166,13 +166,14 @@ async function wikiSearch(q: string, base: Point, fetcher: typeof fetch): Promis
   const lang = HAS_CJK.test(q) ? "zh" : "en";
   const words = q.replace(/["\\:~*?!()[\]{}|]/g, " ").replace(/\s+/g, " ").trim();
   if (!words) return [];
+  // Chinese is matched as a phrase, or every article sharing single characters would come up.
   const p = new URLSearchParams({
     action: "query",
     format: "json",
     formatversion: "2",
     origin: "*",
     generator: "search",
-    gsrsearch: `${words} nearcoord:${SEARCH_KM}km,${base.lat.toFixed(5)},${base.lon.toFixed(5)}`,
+    gsrsearch: `${lang === "zh" ? `"${words}"` : words} nearcoord:${SEARCH_KM}km,${base.lat.toFixed(5)},${base.lon.toFixed(5)}`,
     gsrlimit: "12",
     prop: "coordinates|description|langlinks",
     colimit: "max",

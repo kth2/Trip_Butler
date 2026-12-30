@@ -232,6 +232,15 @@ class SupabaseStore:
             {"select": "*", "observed_at": f"gte.{since.isoformat()}", "order": "observed_at.asc", "limit": str(limit)},
         )
 
+    def watch_observations(self, watch_id: str, since: datetime) -> list[dict[str, Any]]:
+        """One route's fares, newest first (the database returns at most 1000)."""
+        return self._req(
+            "GET",
+            "flight_observations",
+            {"select": "*", "watch_id": f"eq.{watch_id}", "observed_at": f"gte.{since.isoformat()}",
+             "order": "observed_at.desc", "limit": "1000"},
+        )
+
     def upsert_scores(self, rows: list[dict[str, Any]]) -> None:
         if rows:
             self._req(

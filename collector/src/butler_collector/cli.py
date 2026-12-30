@@ -460,13 +460,12 @@ def cmd_report(a: argparse.Namespace) -> int:
 
     store = _store()
     now = datetime.now(timezone.utc)
-    obs = store.recent_observations(now - timedelta(days=a.days), 20000)
     today = now.date()
     used = store.get_config([f"serpapi_calls_{today:%Y-%m}", f"serpapi_calls_{today:%Y-%m-%d}"])
     print(f"SerpApi searches used: {used}")
     print(f"Devices that get notifications: {len(store.push_subscriptions())}")
     for w in store.list_watches():
-        mine = [o for o in obs if o.get("watch_id") == w["id"]]
+        mine = store.watch_observations(w["id"], now - timedelta(days=a.days))
         print(f"\n{w.get('name') or w['id'][:8]}: {w.get('origins') or '(default)'} to {w.get('destination')}, "
               f"{'active' if w['active'] else 'paused'}, leave {w.get('depart_from')}..{w.get('depart_to')}, "
               f"nights {w.get('trip_nights_min')}-{w.get('trip_nights_max')}, adults {w.get('adults')}, "

@@ -7,12 +7,13 @@ when a SERPAPI_KEY secret is set, and at most `max_calls` times per run.
 from __future__ import annotations
 
 import logging
+import math
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
 
 import httpx
 
-from butler_collector.models import SearchQuery
+from butler_collector.models import SearchQuery, airlines_allowed
 from butler_collector.sources.base import SourceError, base_observation, keep_choices
 from butler_collector.sources.fli_source import verify_url
 
@@ -45,6 +46,9 @@ def to_observations(q: SearchQuery, data: dict[str, Any], url: str) -> list[dict
             code = (f.get("flight_number") or "").split(" ")[0]
             if code and code not in airlines:
                 airlines.append(code)
+        # Before trimming, so airlines you ruled out don't use up the places.
+        if not airlines_allowed(airlines, q.airlines_only, q.airlines_blocked):
+            continue
         row = base_observation("serpapi", q)
         row.update(
             {
@@ -109,9 +113,10 @@ class FallbackSource:
     """Try the primary source; if it fails, try the fallback within a budget.
 
     SerpApi's free plan is 250 searches a month, so the fallback is spent
-    carefully: at most one search per route per run, at most `max_calls` per
-    run, and no more than the month's remaining allowance spread over the
-    days left in the month. When a `store` is given the month's count is kept
+    carefully: no more a day than the month's remaining allowance spread over
+    the days left. `begin_check` shares the day's allowance between the route
+    checks due that day; searches outside a route check get at most one per
+    route and `max_calls` per run. When a `store` is given the month's count is kept
     in app_config, so separate runs share one budget.
 
     After `trip_after` failures in a row the primary is skipped for the rest
@@ -127,12 +132,32 @@ class FallbackSource:
         self.store, self.monthly_limit, self.trip_after = store, monthly_limit, trip_after
         self._today = today or (lambda: datetime.now(timezone.utc).date())
         self._routes: set[tuple[str, str]] = set()
+        self._chosen: list[SearchQuery] | None = None
         self._fails_in_row = 0
         self._last_error: SourceError | None = None
 
     @property
     def primary_down(self) -> bool:
         return self._fails_in_row >= self.trip_after
+
+    def begin_check(self, queries: list[SearchQuery], turn: int, checks_per_day: float) -> None:
+        """Choose which of one route check's searches may use the fallback.
+
+        The day's allowance is shared evenly between the checks expected that
+        day (at least one each), spread over the travel window and starting at
+        `turn`, so different dates are priced each time.
+        """
+        _, _, daily = self._allowance()
+        n = len(queries)
+        k = min(n, max(1, int(daily / max(checks_per_day, 1))))
+        self._chosen = [queries[(turn + j * n // k) % n] for j in range(k)] if n else []
+
+    def _may_fall_back(self, q: SearchQuery) -> bool:
+        if self.fallback is None:
+            return False
+        if self._chosen is not None:
+            return q in self._chosen
+        return self.fallback_calls < self.max_calls and (q.origin, q.destination) not in self._routes
 
     def search(self, q: SearchQuery) -> list[dict[str, Any]]:
         if not self.primary_down:
@@ -149,37 +174,48 @@ class FallbackSource:
                 err = e
         else:
             err = SourceError(f"{self.primary.name} skipped after repeated failures ({self._last_error})")
-        route = (q.origin, q.destination)
-        if self.fallback is None or self.fallback_calls >= self.max_calls or route in self._routes:
+        if not self._may_fall_back(q):
             raise err
         if not self._take_budget():
             raise SourceError(f"{err} (SerpApi monthly allowance used up)") from err
         self.fallback_calls += 1
-        self._routes.add(route)
+        self._routes.add((q.origin, q.destination))
         log.info("%s failed (%s); trying %s", self.primary.name, err, self.fallback.name)
         return self.fallback.search(q)
+
+    def _allowance(self) -> tuple[int, int, int]:
+        """(used this month, used today, limit for today)."""
+        today = self._today()
+        month = day = 0
+        if self.store is not None:
+            month_key, day_key = self._keys(today)
+            try:
+                got = self.store.get_config([month_key, day_key])
+                month, day = int(got.get(month_key) or 0), int(got.get(day_key) or 0)
+            except Exception as e:  # a counting problem must not stop the search
+                log.warning("Could not read the SerpApi count: %s", e)
+        next_month = (today.replace(day=28) + timedelta(days=4)).replace(day=1)
+        days_left = (next_month - today).days
+        # Spread what was left this morning over the rest of the month (today
+        # included), but never more than twice an even share: SerpApi's own
+        # month starts on the sign-up date, so a big month-end burst could eat
+        # into the searches it counts for the next weeks.
+        left = max(0, self.monthly_limit - month + day)
+        return month, day, min(math.ceil(left / days_left), 2 * math.ceil(self.monthly_limit / 30))
+
+    @staticmethod
+    def _keys(today: date) -> tuple[str, str]:
+        return f"serpapi_calls_{today:%Y-%m}", f"serpapi_calls_{today:%Y-%m-%d}"
 
     def _take_budget(self) -> bool:
         """Count one fallback search against the month, if the month allows it."""
         if self.store is None:
             return True
-        today = self._today()
-        month_key = f"serpapi_calls_{today:%Y-%m}"
-        day_key = f"serpapi_calls_{today:%Y-%m-%d}"
-        try:
-            got = self.store.get_config([month_key, day_key])
-            month, day = int(got.get(month_key) or 0), int(got.get(day_key) or 0)
-        except Exception as e:  # a counting problem must not stop the search
-            log.warning("Could not read the SerpApi count: %s", e)
-            return True
-        next_month = (today.replace(day=28) + timedelta(days=4)).replace(day=1)
-        days_left = (next_month - today).days
-        remaining = self.monthly_limit - month
-        # Spread what is left over the rest of the month (today included).
-        daily = max(1, -(-remaining // days_left)) if remaining > 0 else 0
-        if remaining <= 0 or day >= daily:
+        month, day, daily = self._allowance()
+        if month >= self.monthly_limit or day >= daily:
             log.info("SerpApi allowance: %d used this month, %d today (limit today %d); not used.", month, day, daily)
             return False
+        month_key, day_key = self._keys(self._today())
         try:
             self.store.set_config(month_key, str(month + 1), secret=False)
             self.store.set_config(day_key, str(day + 1), secret=False)

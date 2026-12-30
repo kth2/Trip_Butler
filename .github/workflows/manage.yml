@@ -20,6 +20,7 @@ on:
           - try-search
           - try-explore
           - try-hotels
+          - price-report
           - test-notification
       to:
         description: "Destination airport code (add-watch, try-search), e.g. BKK"
@@ -96,6 +97,7 @@ jobs:
               read -r -a pairs <<< "$SETTINGS"
               butler settings set "${pairs[@]}" ;;
             list-airports) butler airports ;;
+            price-report)  butler report ;;
             test-notification) butler push-test ;;
             try-search)
               args=(try --from "$FROM" --to "$TO")

@@ -146,3 +146,57 @@ def test_daily_share_and_month_limit():
     src = FallbackSource(Failing(), Ok(), store=cfg, today=lambda: date(2027, 4, 20))
     with pytest.raises(SourceError, match="allowance"):
         src.search(_q("NRT"))
+
+
+def _days(n, dest="NRT"):
+    return [_q(dest, d) for d in range(1, n + 1)]
+
+
+def _paid(src, queries):
+    got = []
+    for q in queries:
+        try:
+            src.search(q)
+            got.append(q.depart_date.day)
+        except SourceError:
+            pass
+    return got
+
+
+def test_two_checks_of_the_same_route_share_the_day():
+    # 1 Apr: 8 searches for today, 4 route checks a day -> 2 for each check.
+    cfg = Cfg()
+    src = FallbackSource(Failing(), Ok(), store=cfg, today=lambda: date(2027, 4, 1))
+    queries = _days(6)
+    src.begin_check(queries, 0, 4)
+    assert _paid(src, queries) == [1, 4]
+    src.begin_check(queries, 1, 4)
+    assert _paid(src, queries) == [2, 5]
+    assert cfg.values["serpapi_calls_2027-04"] == "4"
+
+
+def test_every_check_gets_one_until_the_day_is_spent():
+    cfg = Cfg({"serpapi_calls_2027-04": "7", "serpapi_calls_2027-04-01": "7"})
+    src = FallbackSource(Failing(), Ok(), store=cfg, today=lambda: date(2027, 4, 1))
+    queries = _days(6)
+    src.begin_check(queries, 3, 40)
+    assert _paid(src, queries) == [4]
+    src.begin_check(queries, 4, 40)
+    assert _paid(src, queries) == []  # the day's 8 are used
+
+
+def test_month_end_burst_is_limited():
+    src = FallbackSource(Failing(), Ok(), store=Cfg(), today=lambda: date(2027, 4, 30))
+    assert src._allowance() == (0, 0, 16)
+
+
+def test_ruled_out_airlines_do_not_use_up_the_places():
+    from dataclasses import replace
+
+    def opt(code, price):
+        return {"price": price, "total_duration": 400, "flights": [{"flight_number": f"{code} 1"}]}
+
+    data = {"other_flights": [opt("AK", 100 + i) for i in range(5)] + [opt("MH", 300 + i) for i in range(3)]}
+    src = SerpApiSource("k", httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=data))))
+    rows = src.search(replace(Q, airlines_blocked=("AK",)))
+    assert [r["price"] for r in rows] == [300, 301, 302]

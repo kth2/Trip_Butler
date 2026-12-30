@@ -167,3 +167,49 @@ def test_unfinished_route_progress_is_cleared(store):
     run(store, FakeSource(), deadline_seconds=-1)
     assert store.watches[w["id"]]["search_progress"] is None
     assert store.watches[w["id"]].get("last_checked_at") is None
+
+
+def test_paid_searches_reach_every_travel_date():
+    """With fli down, one paid search a check must still cover the whole window."""
+    from datetime import date
+    from types import SimpleNamespace
+
+    from butler_collector.models import Passengers
+    from butler_collector.planner import date_combos, paid_turn, plan_searches
+
+    w = SimpleNamespace(
+        depart_from=date(2027, 3, 4), depart_to=date(2027, 5, 4), trip_type="round_trip", nights_options=[7],
+        searches_per_check=6, origins=["PEN"], destination="TFU", passengers=Passengers(1), cabin="economy",
+        max_stops="one_stop", baggage="carry_on", checked_bags=0, currency="MYR", results_per_search=5,
+        airlines_only=(), airlines_blocked=(), search_cursor=0,
+    )
+    seen, first_week = set(), set()
+    for c in range(200):
+        w.search_cursor = c
+        queries, _ = plan_searches(w)
+        seen.add(queries[paid_turn(w) % len(queries)].depart_date)
+        if c < 6:
+            first_week.add(queries[paid_turn(w) % len(queries)].depart_date.month)
+    assert len(seen) == len(date_combos(w)) == 62
+    assert first_week == {3, 4}
+
+
+def test_two_routes_to_the_same_place_both_get_fares_when_fli_is_down(store):
+    from datetime import date
+
+    from butler_collector.sources.serpapi_source import FallbackSource
+
+    class Down:
+        name = "fli"
+
+        def search(self, q):
+            raise SourceError("shape changed")
+
+    a = store.add_watch(destination="TFU", check_interval_hours=12)
+    b = store.add_watch(destination="TFU", check_interval_hours=12)
+    source = FallbackSource(Down(), FakeSource(), store=store, today=lambda: date(2026, 12, 2))
+    run(store, source)
+    for w in (a, b):
+        dates = {o["depart_date"] for o in store.observations if o["watch_id"] == w["id"]}
+        assert len(dates) == 2
+        assert store.watches[w["id"]]["last_status"] == "partial"

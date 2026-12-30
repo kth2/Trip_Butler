@@ -13,6 +13,7 @@ exists, this is how you choose airports, travellers and routes.
     butler try-explore --from KUL --date 2027-03-10 [--nights 5] [--region asia]   one Explore search, nothing stored
     butler rescore [--days 30]      recompute scores after changing the rules
     butler push-test                send a test notification
+    butler report [--days 30]       fares saved and alerts per route (read only)
     butler health                   runs per day, for the "a week without failing" check
 
 Needs SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in the environment
@@ -452,6 +453,54 @@ def cmd_push_test(a: argparse.Namespace) -> int:
     return 0 if n else 1
 
 
+def cmd_report(a: argparse.Namespace) -> int:
+    """What price watching has saved for each route. Reads only."""
+    from collections import defaultdict
+    from datetime import timedelta
+
+    store = _store()
+    now = datetime.now(timezone.utc)
+    today = now.date()
+    used = store.get_config([f"serpapi_calls_{today:%Y-%m}", f"serpapi_calls_{today:%Y-%m-%d}"])
+    print(f"SerpApi searches used: {used}")
+    print(f"Devices that get notifications: {len(store.push_subscriptions())}")
+    for w in store.list_watches():
+        mine = store.watch_observations(w["id"], now - timedelta(days=a.days))
+        print(f"\n{w.get('name') or w['id'][:8]}: {w.get('origins') or '(default)'} to {w.get('destination')}, "
+              f"{'active' if w['active'] else 'paused'}, leave {w.get('depart_from')}..{w.get('depart_to')}, "
+              f"nights {w.get('trip_nights_min')}-{w.get('trip_nights_max')}, adults {w.get('adults')}, "
+              f"budget {w.get('budget_myr')}, target {w.get('target_price_myr')}, "
+              f"airlines only {w.get('airlines_only')} blocked {w.get('airlines_blocked')}, "
+              f"check {w.get('search_cursor')}")
+        last = store.last_alert(w["id"])
+        print(f"  last alert: {last['created_at'][:16] + ' ' + last['title'] if last else 'none'}")
+        if not mine:
+            print("  no fares saved")
+            continue
+        by_day: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for o in mine:
+            by_day[o["observed_at"][:10]].append(o)
+        for d, rows in sorted(by_day.items()):
+            best = min(rows, key=lambda o: float(o["price"]))
+            print(f"  {d}: {len(rows):>3} fares, {len({(o['depart_date'], o['return_date']) for o in rows}):>2} date pairs, "
+                  f"cheapest {float(best['price']):.0f} {best['currency']} for {best['adults']} adult(s) "
+                  f"{best['depart_date']}..{best['return_date']} {'/'.join(best.get('airlines') or [])} [{best['source']}]")
+        print("  cheapest per travel dates, last 14 days:")
+        recent: dict[tuple, dict[str, Any]] = {}
+        for o in mine:
+            if o["observed_at"][:10] < (today - timedelta(days=14)).isoformat():
+                continue
+            key = (o["depart_date"], o["return_date"], o["adults"])
+            if key not in recent or float(o["price"]) < float(recent[key]["price"]):
+                recent[key] = o
+        for o in sorted(recent.values(), key=lambda o: float(o["price"]))[:25]:
+            usual = ((o.get("raw") or {}).get("price_insights") or {})
+            print(f"    {float(o['price']):>7.0f} {o['currency']} {o['depart_date']}..{o['return_date']} x{o['adults']} "
+                  f"{'/'.join(o.get('airlines') or [])} {o['stops']} stop(s), seen {o['observed_at'][:16]}, "
+                  f"usual {usual.get('typical_price_range')} now lowest {usual.get('lowest_price')}")
+    return 0
+
+
 def cmd_health(a: argparse.Namespace) -> int:
     rows = _store().daily_health(a.days)
     for r in rows:
@@ -548,6 +597,10 @@ def build_parser() -> argparse.ArgumentParser:
     rs.set_defaults(fn=cmd_rescore)
 
     sub.add_parser("push-test", help="Send a test notification to your phone").set_defaults(fn=cmd_push_test)
+
+    rp = sub.add_parser("report", help="Fares saved and alerts per route (reads only)")
+    rp.add_argument("--days", type=int, default=30)
+    rp.set_defaults(fn=cmd_report)
 
     h = sub.add_parser("health", help="Runs per day")
     h.add_argument("--days", type=int, default=14)

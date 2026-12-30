@@ -15,7 +15,7 @@ from typing import Any, Callable
 
 from butler_collector.engine import score_and_alert
 from butler_collector.models import RunStats, airlines_allowed
-from butler_collector.planner import plan_searches
+from butler_collector.planner import paid_turn, plan_searches
 from butler_collector.settings import WatchConfigError, resolve_watch
 from butler_collector.sources.base import FlightSource, SourceError
 from butler_collector.sources.fli_source import strip_private
@@ -80,6 +80,8 @@ def run_once(
     for i, w in enumerate(watches):
         _progress(store, str(w["id"]), {"stage": "queued", "ahead": i}, dry_run)
     first_request = True
+    begin_check = getattr(source, "begin_check", None)
+    per_day = checks_per_day(store, prefs) if begin_check else 1.0
 
     try:
         for watch in watches:
@@ -107,6 +109,8 @@ def run_once(
                 continue
 
             queries, next_cursor = plan_searches(resolved)
+            if begin_check:
+                begin_check(queries, paid_turn(resolved), per_day)
             begun = datetime.now(timezone.utc).isoformat()
             _progress(store, wid, {"stage": "searching", "done": 0, "total": len(queries), "started": begun}, dry_run)
             rows: list[dict[str, Any]] = []
@@ -205,6 +209,16 @@ def run_once(
     if run_id:
         store.finish_run(run_id, _run_fields(stats, stats.status))
     return stats
+
+
+def checks_per_day(store: Store, prefs: dict[str, Any]) -> float:
+    """How many route checks a day your active routes ask for, to share the paid searches."""
+    try:
+        active = [w for w in store.list_watches() if w.get("active")]
+    except Exception as e:  # only affects how searches are shared out
+        log.info("Could not count the active routes: %s", e)
+        return 1.0
+    return sum(24 / int(w.get("check_interval_hours") or prefs["check_interval_hours"]) for w in active) or 1.0
 
 
 def keep_allowed(rows: list[dict[str, Any]], only: Any, blocked: Any) -> list[dict[str, Any]]:

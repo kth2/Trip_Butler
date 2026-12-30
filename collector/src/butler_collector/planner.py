@@ -33,9 +33,23 @@ def spread_pick(n_items: int, budget: int, cursor: int) -> list[int]:
         return []
     if n_items <= budget:
         return list(range(n_items))
-    stride = n_items // budget
-    offset = cursor % stride
-    return [offset + i * stride for i in range(budget)]
+    # Slices differ by at most one item, so the last dates are covered too.
+    starts = [i * n_items // budget for i in range(budget + 1)]
+    return [a + cursor % (b - a) for a, b in zip(starts, starts[1:])]
+
+
+def paid_turn(w: ResolvedWatch) -> int:
+    """Which of this check's searches the paid fallback should start with.
+
+    Search k of a check always falls in the k-th slice of the travel window, so
+    a fallback that only affords a few searches has to move to another slice
+    each time or the later dates are never priced. The start moves on every
+    check, and shifts once more after each full pass over the window, so every
+    date is reached in the end.
+    """
+    per_origin = max(1, w.searches_per_check // max(1, len(w.origins)))
+    stride = max(1, len(date_combos(w)) // per_origin)
+    return w.search_cursor % stride + w.search_cursor // stride
 
 
 def plan_searches(w: ResolvedWatch) -> tuple[list[SearchQuery], int]:

@@ -89,13 +89,11 @@ def test_non_airport_destination_not_yet_searchable(store):
 def test_spread_pick_covers_everything_over_successive_checks():
     n, budget = 107, 6
     seen = set()
-    stride = n // budget
-    for cursor in range(stride):
+    for cursor in range(-(-n // budget)):
         picks = spread_pick(n, budget, cursor)
         assert len(picks) == budget == len(set(picks))
         seen.update(picks)
-    # Every index up to stride*budget is covered; the tail is under one stride.
-    assert set(range(stride * budget)) <= seen
+    assert seen == set(range(n))
 
 
 def test_spread_pick_small_window_takes_all():

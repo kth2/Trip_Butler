@@ -396,6 +396,37 @@ def cmd_try(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_try_calendar(a: argparse.Namespace) -> int:
+    """Two SerpApi searches: the price calendar, then its cheapest date. Stores nothing."""
+    import os
+    from dataclasses import replace
+
+    from butler_collector.sources import SourceError
+    from butler_collector.sources.serpapi_source import SerpApiSource
+
+    start, end = date.fromisoformat(a.start), date.fromisoformat(a.end)
+    q = SearchQuery(
+        origin=a.origin.upper(), destination=a.to.upper(), trip_type="round_trip" if a.nights else "one_way",
+        depart_date=start, return_date=None, passengers=Passengers(a.adults), cabin="economy", max_stops=a.max_stops,
+        baggage="carry_on", checked_bags=0, currency="MYR", max_results=5,
+        airlines_only=(), airlines_blocked=tuple(_codes(a.exclude or "")),
+    )
+    src = SerpApiSource(os.environ.get("SERPAPI_KEY", ""))
+    try:
+        prices = src.calendar(q, start, end, a.nights)
+        print(f"{len(prices)} dates with a price.")
+        for p, leave, back in prices[:15]:
+            print(f"{p:>8.0f} MYR  {leave}..{back or ''}")
+        if prices:
+            _, leave, back = prices[0]
+            for r in src.search(replace(q, depart_date=leave, return_date=back)):
+                print(f"  {r['price']:>8.0f} {r['currency']}  {'/'.join(r['airlines'])}  {r['stops']} stop(s)  {leave}..{back or ''}")
+    except SourceError as e:
+        print(f"Search failed: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def cmd_try_explore(a: argparse.Namespace) -> int:
     from butler_collector.explore import REGIONS, fli_explore
     from butler_collector.sources import SourceError
@@ -591,6 +622,17 @@ def build_parser() -> argparse.ArgumentParser:
     te.add_argument("--adults", type=int, default=1)
     te.add_argument("--results", type=int, default=15)
     te.set_defaults(fn=cmd_try_explore)
+
+    tc = sub.add_parser("try-calendar", help="Price calendar for a travel window, then its cheapest date (stores nothing)")
+    tc.add_argument("--from", dest="origin", required=True)
+    tc.add_argument("--to", required=True)
+    tc.add_argument("--start", required=True)
+    tc.add_argument("--end", required=True)
+    tc.add_argument("--nights", type=int, help="Trip length; leave out for one way")
+    tc.add_argument("--adults", type=int, default=1)
+    tc.add_argument("--max-stops", dest="max_stops", choices=MAX_STOPS, default="one_stop")
+    tc.add_argument("--exclude", help="Airline codes to leave out, comma separated")
+    tc.set_defaults(fn=cmd_try_calendar)
 
     rs = sub.add_parser("rescore", help="Recompute scores with the current rules")
     rs.add_argument("--days", type=int, default=30)

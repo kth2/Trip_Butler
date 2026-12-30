@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import math
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
 
@@ -21,6 +22,17 @@ log = logging.getLogger(__name__)
 
 _CLASS = {"economy": 1, "premium_economy": 2, "business": 3, "first": 4}
 _STOPS = {"any": 0, "non_stop": 1, "one_stop": 2, "two_stops": 3}
+
+
+CALENDAR_DAYS = 200  # the most one calendar search covers
+
+
+def _airline_params(q: SearchQuery) -> dict[str, str]:
+    if q.airlines_only:
+        return {"include_airlines": ",".join(q.airlines_only)}
+    if q.airlines_blocked:
+        return {"exclude_airlines": ",".join(q.airlines_blocked)}
+    return {}
 
 
 def _ts(value: str | None) -> str | None:
@@ -95,10 +107,49 @@ class SerpApiSource:
             "infants_on_lap": q.passengers.infants_on_lap,
             "travel_class": _CLASS[q.cabin],
             "stops": _STOPS[q.max_stops],
-            "api_key": self.api_key,
+            **_airline_params(q),
         }
         if q.return_date:
             params["return_date"] = q.return_date.isoformat()
+        data = self._get(params)
+        return to_observations(q, data, verify_url(q))
+
+    def calendar(self, q: SearchQuery, start: date, end: date, nights: int | None) -> list[tuple[float, date, date | None]]:
+        """The lowest price of every departure date from start to end, cheapest
+        first, for one search (https://serpapi.com/google-flights-calendar-api).
+        It has no airline or times, so the best dates still need a search."""
+        params = {
+            "engine": "google_flights_calendar",
+            "departure_id": q.origin,
+            "arrival_id": q.destination,
+            "date_range_start": start.isoformat(),
+            "date_range_end": min(end, start + timedelta(days=CALENDAR_DAYS - 1)).isoformat(),
+            "type": 2 if nights is None else 1,
+            "currency": q.currency,
+            "gl": "my",
+            "hl": "en",
+            "adults": q.passengers.adults,
+            "children": q.passengers.children,
+            "infants_in_seat": q.passengers.infants_in_seat,
+            "infants_on_lap": q.passengers.infants_on_lap,
+            "travel_class": _CLASS[q.cabin],
+            "stops": _STOPS[q.max_stops],
+            **_airline_params(q),
+        }
+        if nights is not None:
+            params["round_trip_days"] = nights
+        out = []
+        for p in self._get(params).get("prices") or []:
+            if p.get("price") is None:
+                continue
+            leave = date.fromisoformat(p["outbound_date"])
+            back = date.fromisoformat(p["return_date"]) if p.get("return_date") else None
+            if start <= leave <= end:
+                out.append((float(p["price"]), leave, back))
+        return sorted(out, key=lambda x: (x[0], x[1]))
+
+    def _get(self, params: dict[str, Any]) -> dict[str, Any]:
+        params = {**params, "api_key": self.api_key}
         try:
             resp = self.client.get("https://serpapi.com/search.json", params=params)
             data = resp.json()
@@ -106,7 +157,7 @@ class SerpApiSource:
             raise SourceError(f"SerpApi: {type(e).__name__}") from e
         if resp.status_code >= 400 or data.get("error"):
             raise SourceError(f"SerpApi: {data.get('error') or resp.status_code}")
-        return to_observations(q, data, verify_url(q))
+        return data
 
 
 class FallbackSource:
@@ -118,6 +169,11 @@ class FallbackSource:
     checks due that day; searches outside a route check get at most one per
     route and `max_calls` per run. When a `store` is given the month's count is kept
     in app_config, so separate runs share one budget.
+
+    When a check has two or more fallback searches, the first is a price
+    calendar of the whole travel window, and the rest go to its cheapest dates.
+    Two fallback failures in a row end its use for the run, so an outage
+    doesn't burn the allowance.
 
     After `trip_after` failures in a row the primary is skipped for the rest
     of the run: when Google has changed its page every fli search fails, and
@@ -132,7 +188,13 @@ class FallbackSource:
         self.store, self.monthly_limit, self.trip_after = store, monthly_limit, trip_after
         self._today = today or (lambda: datetime.now(timezone.utc).date())
         self._routes: set[tuple[str, str]] = set()
+        # Set for each route check by begin_check:
         self._chosen: list[SearchQuery] | None = None
+        self._window: tuple[date, date] | None = None
+        self._nights: int | None = None
+        self._best: list[tuple[date, date | None]] | None = None
+        self._best_origin = ""
+        self._fallback_fails = 0
         self._fails_in_row = 0
         self._last_error: SourceError | None = None
 
@@ -140,20 +202,27 @@ class FallbackSource:
     def primary_down(self) -> bool:
         return self._fails_in_row >= self.trip_after
 
-    def begin_check(self, queries: list[SearchQuery], turn: int, checks_per_day: float) -> None:
+    def begin_check(self, queries: list[SearchQuery], turn: int, checks_per_day: float,
+                    window: tuple[date, date] | None = None, nights: list[int] | None = None, cursor: int = 0) -> None:
         """Choose which of one route check's searches may use the fallback.
 
         The day's allowance is shared evenly between the checks expected that
         day (at least one each), spread over the travel window and starting at
-        `turn`, so different dates are priced each time.
+        `turn`, so different dates are priced each time. With a `window`, one of
+        them is a price calendar; the trip length it looks at changes each check.
         """
         _, _, daily = self._allowance()
         n = len(queries)
         k = min(n, max(1, int(daily / max(checks_per_day, 1))))
+        self._window = window if k >= 2 and hasattr(self.fallback, "calendar") else None
+        if self._window is not None:
+            k -= 1  # the calendar is one of them
         self._chosen = [queries[(turn + j * n // k) % n] for j in range(k)] if n else []
+        self._nights = nights[cursor % len(nights)] if nights else None
+        self._best = None
 
     def _may_fall_back(self, q: SearchQuery) -> bool:
-        if self.fallback is None:
+        if self.fallback is None or self._fallback_fails >= 2:
             return False
         if self._chosen is not None:
             return q in self._chosen
@@ -176,12 +245,44 @@ class FallbackSource:
             err = SourceError(f"{self.primary.name} skipped after repeated failures ({self._last_error})")
         if not self._may_fall_back(q):
             raise err
+        if self._window is not None and self._best is None:
+            self._best_origin = q.origin
+            self._best = self._look_at_calendar(q)
+            if not self._may_fall_back(q):
+                raise err
+        if self._best and q.origin == self._best_origin:
+            leave, back = self._best.pop(0)
+            q = replace(q, depart_date=leave, return_date=back)
         if not self._take_budget():
             raise SourceError(f"{err} (SerpApi monthly allowance used up)") from err
         self.fallback_calls += 1
         self._routes.add((q.origin, q.destination))
-        log.info("%s failed (%s); trying %s", self.primary.name, err, self.fallback.name)
-        return self.fallback.search(q)
+        log.info("%s failed (%s); trying %s for %s", self.primary.name, err, self.fallback.name, q.label())
+        return self._counted(lambda: self.fallback.search(q))
+
+    def _look_at_calendar(self, q: SearchQuery) -> list[tuple[date, date | None]]:
+        """The window's dates, cheapest first; empty when that can't be told."""
+        if not self._take_budget():
+            return []
+        start, end = self._window  # type: ignore[misc]
+        try:
+            prices = self._counted(lambda: self.fallback.calendar(q, start, end, self._nights))
+        except SourceError as e:
+            log.warning("Price calendar %s-%s failed: %s", q.origin, q.destination, e)
+            return []
+        if prices:
+            log.info("Price calendar %s-%s, %s nights: %d dates, cheapest %s", q.origin, q.destination,
+                     self._nights, len(prices), "; ".join(f"{p:.0f} on {d}" for p, d, _ in prices[:3]))
+        return [(d, back) for _, d, back in prices]
+
+    def _counted(self, call: Callable[[], Any]) -> Any:
+        try:
+            got = call()
+        except SourceError:
+            self._fallback_fails += 1
+            raise
+        self._fallback_fails = 0
+        return got
 
     def _allowance(self) -> tuple[int, int, int]:
         """(used this month, used today, limit for today)."""

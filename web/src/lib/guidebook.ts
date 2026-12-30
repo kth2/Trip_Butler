@@ -6,6 +6,7 @@
  * (Sanxingdui is in Chengdu's "Greater Chengdu" list, 40 km away). "Go next"
  * lists places for a day or more away. All free, no account.
  */
+import { transitFromGuide } from "./getaways";
 import { t } from "./i18n";
 import { distanceKm, findPlaces, kindFromDescription, mergePlaces, STYLE_FETCH_KINDS, type Place, type Point } from "./planner";
 
@@ -31,6 +32,9 @@ export interface GoNext {
 
 /** Farthest a day trip goes, as the crow flies. */
 export const DAY_TRIP_MAX_KM = 150;
+
+/** Farthest a trip with a night or two there goes: about four hours by fast train. */
+export const STAY_TRIP_MAX_KM = 500;
 
 /** Split a template's inside at top-level pipes. */
 function splitParams(body: string): string[] {
@@ -318,9 +322,11 @@ export async function guidePlaces(city: string, base: Point, kinds: string[], fe
 
   // Listings without a position get the one from their Wikipedia article.
   const needPoint = listings.filter((l) => (l.lat === null || l.lon === null) && l.wikipedia).map((l) => l.wikipedia!);
-  const [wpPoints, gnPoints] = await Promise.all([
+  const [wpPoints, gnPoints, gnPages] = await Promise.all([
     articlePoints("en.wikipedia.org", needPoint, fetcher).catch(() => new Map<string, Point & { zh?: string }>()),
     articlePoints("en.wikivoyage.org", goNext.map((g) => g.title), fetcher).catch(() => new Map<string, Point & { zh?: string }>()),
+    // Their own pages say how to get there.
+    pagesText(goNext.slice(0, 30).map((g) => g.title), fetcher).catch(() => []),
   ]);
 
   const out: Place[] = [];
@@ -355,7 +361,12 @@ export async function guidePlaces(city: string, base: Point, kinds: string[], fe
     const pt = gnPoints.get(g.title);
     if (!pt) continue;
     const dist = distanceKm(base, pt);
-    if (dist < 15 || dist > DAY_TRIP_MAX_KM) continue;
+    if (dist < 15 || dist > STAY_TRIP_MAX_KM) continue;
+    const page = gnPages.find((p) => p.title === g.title || p.from === g.title);
+    const by = page ? transitFromGuide(page.text, main.title, plainText) : null;
+    const far = dist > DAY_TRIP_MAX_KM;
+    // Farther places are offered only when a train, bus or ferry goes there.
+    if (far && !by) continue;
     const kind = /mountain|national park|gorge|waterfall|lake|valley|glacier|beach|island|forest|nature|hik/i.test(g.text) ? "nature" : "sights";
     out.push({
       id: `wvgo/${g.title}`,
@@ -370,7 +381,8 @@ export async function guidePlaces(city: string, base: Point, kinds: string[], fe
       must: true,
       // The guide lists the most popular first.
       score: 8 - g.order * 0.4,
-      trip: "day",
+      trip: far ? "stay" : "day",
+      by,
     });
   }
   return { places: out, title: main.title };

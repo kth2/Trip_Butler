@@ -156,7 +156,7 @@ export interface Sight {
   lat?: number | null;
   lon?: number | null;
   wiki?: string | null;
-  trip?: "day" | null;
+  trip?: "day" | "stay" | null;
 }
 
 interface CommonsPage {
@@ -180,7 +180,7 @@ function sightNames(s: Sight): string[] {
 export function commonsSearch(s: Sight): string | null {
   const names = sightNames(s);
   if (!names.length || s.lat == null || s.lon == null) return null;
-  return `${names.map((n) => `"${n}"`).join(" OR ")} filetype:bitmap nearcoord:${s.trip === "day" ? 10 : 3}km,${s.lat},${s.lon}`;
+  return `${names.map((n) => `"${n}"`).join(" OR ")} filetype:bitmap nearcoord:${s.trip ? 10 : 3}km,${s.lat},${s.lon}`;
 }
 
 const STATION = /\b(metro|subway|station|bus stop)\b|地铁|地鐵|車站|车站|站/i;

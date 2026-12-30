@@ -94,6 +94,7 @@ describe("places you added yourself", () => {
 
   it("change nothing for plans without any", () => {
     const got = rearrangeKeeping(chengdu, fresh, { places: fresh, days: [] }, dates, 4);
-    expect(got.places).toEqual(fresh);
+    // Chengdu also gets its checked train trips.
+    expect(got.places.filter((p) => !p.id.startsWith("ga/"))).toEqual(fresh);
   });
 });

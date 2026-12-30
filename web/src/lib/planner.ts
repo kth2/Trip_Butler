@@ -1,5 +1,6 @@
 import { withSiteLanguage } from "./booking";
 import { getLang, t, tk, type Lang } from "./i18n";
+import { keptTrips, withGetaways, type ByTransit } from "./getaways";
 import { script } from "./names";
 
 /** Day-by-day planner: places near the hotel from OpenStreetMap, grouped into days.
@@ -32,8 +33,13 @@ export interface Place {
   /** One line about it, from the guide. */
   blurb?: string | null;
   price?: string | null;
-  /** "day": far enough out to fill a whole day. */
-  trip?: "day" | null;
+  /** "day": far enough out to fill a whole day. "stay": needs a night or more
+   * there, so it is offered but never arranged by itself. */
+  trip?: "day" | "stay" | null;
+  /** The checked public transport trip that goes there (getaways.ts). */
+  route?: string | null;
+  /** How to get there, from its Wikivoyage page. */
+  by?: ByTransit | null;
   /** You searched for it and added it: rearranging the days keeps it. */
   own?: boolean;
 }
@@ -50,6 +56,8 @@ export interface PlanItem {
   done?: boolean;
   /** Part of the day: a whole-day trip, or morning / afternoon / evening. */
   slot?: Slot | null;
+  /** One day of a trip that sleeps elsewhere: the trip's place id, day n of `of`. */
+  stay?: { id: string; n: number; of: number } | null;
 }
 
 export type Slot = "day" | "morning" | "afternoon" | "evening";
@@ -224,7 +232,12 @@ const NATURE = ["nature", "parks", "viewpoints", "family"];
 export const DAY_TRIP_KM = 20;
 
 export function isDayTrip(p: Place): boolean {
-  return p.trip === "day" || p.dist_km > DAY_TRIP_KM;
+  return p.trip !== "stay" && (p.trip === "day" || p.dist_km > DAY_TRIP_KM);
+}
+
+/** Too far for a day: needs a night there. */
+export function isStayTrip(p: Place): boolean {
+  return p.trip === "stay";
 }
 
 /** Kinds a style looks for first: its places come before any other. */
@@ -244,7 +257,8 @@ const RELAXED_KM = 6;
 /** A place's rank in a style. Themed styles put their kinds first, whatever
  * the score, so each style gives a really different plan. */
 export function styleScore(p: Place, style: Style): number {
-  let s = p.score;
+  // Easy to reach by train: a better day trip than one that needs a car.
+  let s = p.score + (p.route ? 1.5 : 0);
   const kinds = STYLE_KINDS[style];
   if (kinds) s += kinds.includes(p.kind) ? 20 : 0;
   if (style === "relaxed") s += (["parks", "markets"].includes(p.kind) ? 2 : 0) + (p.dist_km <= RELAXED_KM ? 20 : 0) - p.dist_km * 0.3;
@@ -354,7 +368,7 @@ export function arrangeDays(base: Point, places: Place[], dates: string[], perDa
   // Everything else, near the hotel.
   const cityDays = dates.map((_, d) => d).filter((d) => !tripDay.has(d));
   const total = cityDays.reduce((n, d) => n + caps[d], 0);
-  const chosen = ranked.filter((p) => !isDayTrip(p)).slice(0, total);
+  const chosen = ranked.filter((p) => !isDayTrip(p) && !isStayTrip(p)).slice(0, total);
   const angle = (p: Point) => Math.atan2(p.lat - base.lat, p.lon - base.lon);
   // Start the sweep at the widest gap between places, so no side of town is split in two.
   const sorted = [...chosen].sort((a, b) => angle(a) - angle(b));
@@ -456,14 +470,26 @@ export function rearrangeKeeping(
   const near = (p: Place): Place => ({ ...p, dist_km: Math.round(distanceKm(base, p) * 10) / 10 });
   const mine = old.places.filter((p) => p.own && was.has(p.id)).map((p) => near({ ...p, score: OWN_SCORE }));
   const dropped = old.places.filter((p) => p.own && !was.has(p.id)).map((p) => near({ ...p, own: false, score: 5 }));
-  const places = [...mine];
-  for (const p of [...fresh.filter((x) => !x.own), ...dropped]) if (!mine.some((m) => samePlace(m, p)) && !places.some((x) => x.id === p.id)) places.push(p);
-  const days = arrangeDays(base, places, dates, perDay, caps, style);
+  const all = [...mine];
+  for (const p of [...fresh.filter((x) => !x.own), ...dropped]) if (!mine.some((m) => samePlace(m, p)) && !all.some((x) => x.id === p.id)) all.push(p);
+  const places = withGetaways(all, base);
+  // Trips with a night away stay on the days you gave them; the rest is arranged around them.
+  const kept = keptTrips(old.days, dates);
+  const free = dates.filter((d) => !kept.has(d));
+  const given = caps && caps.length === dates.length ? caps : dayCapacity(dates.length, perDay);
+  const away = new Set([...kept.values()].flat().map((x) => x.stay?.id ?? x.id));
+  const rest = arrangeDays(base, places.filter((p) => !away.has(p.id)), free, perDay, given.filter((_, i) => !kept.has(dates[i])), style);
+  const days = dates.map((date) => ({ date, items: kept.get(date) ?? rest.find((d) => d.date === date)?.items ?? [] }));
   for (const p of mine) {
+    if (away.has(p.id)) continue;
     const { day, it } = was.get(p.id)!;
     const spot = days.flatMap((d) => d.items).find((x) => x.id === p.id);
     if (spot) spot.note = it.note ?? null;
-    else if (days.length) days[Math.min(day, days.length - 1)].items.push({ ...toItem(p), note: it.note ?? null });
+    else if (days.length) {
+      const back = Math.min(day, days.length - 1);
+      const d = days[back].items.some((x) => x.stay) ? (days.find((x) => !x.items.some((y) => y.stay)) ?? days[back]) : days[back];
+      d.items.push({ ...toItem(p), note: it.note ?? null });
+    }
   }
   return { places, days };
 }
@@ -649,6 +675,7 @@ export function mergePlaces(a: Place[], b: Place[]): Place[] {
       price: hi.price ?? lo.price,
       views: hi.views ?? lo.views,
       trip: hi.trip ?? lo.trip,
+      by: hi.by ?? lo.by,
     };
   }
   return out.sort((x, y) => y.score - x.score || x.dist_km - y.dist_km);

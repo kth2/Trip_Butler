@@ -1,9 +1,10 @@
 import { getLang, t, tk, tn } from "../lib/i18n";
 import { placeName, placeSubName, script } from "../lib/names";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { gatherPlaces } from "../lib/guidebook";
 import { day } from "../lib/format";
-import { closedDays, dayRouteUrl, datesBetween, isDayTrip, KINDS, placeUrl, rearrangeKeeping, samePlace, STYLE_KEYS, STYLES, toItem, withOwn, type Place, type PlanDay, type PlanItem, type Slot, type Style } from "../lib/planner";
+import { getawayTo, placeId, placeTrip, removeTrip, transitLine, withGetaways } from "../lib/getaways";
+import { closedDays, dayRouteUrl, datesBetween, isDayTrip, isStayTrip, KINDS, placeUrl, rearrangeKeeping, samePlace, STYLE_KEYS, STYLES, toItem, withOwn, type Place, type PlanDay, type PlanItem, type Slot, type Style } from "../lib/planner";
 import { must, supabase } from "../lib/supabase";
 import { capacityFromWindows, dayWindows, type TripFlight } from "../lib/stay";
 import type { Preferences, TripPlan, Watch } from "../lib/types";
@@ -15,6 +16,7 @@ import { PlanMap } from "./PlanMap";
 import { SharePlan } from "./SharePlan";
 import { Hero, PhotoCredit, PhotoFill, useCityPhoto, usePlacePhotos } from "./Photo";
 import { askConfirm, askText, Sheet } from "./Sheet";
+import { TripList, TripSheet } from "./Trips";
 import { Chip, Empty, ErrorBox, RowButton, RowGroup, Section } from "./ui";
 
 const WEEKDAYS = [tk("Sun"), tk("Mon"), tk("Tue"), tk("Wed"), tk("Thu"), tk("Fri"), tk("Sat")];
@@ -41,6 +43,10 @@ const SLOTS: Record<Slot, string> = {
   afternoon: tk("Afternoon"),
   evening: tk("Evening"),
 };
+
+function slotLabel(it: PlanItem): string {
+  return it.stay ? t("Trip with a night away") : it.slot ? t(SLOTS[it.slot]) : "";
+}
 
 /** Short facts under a place: must-see, how far for a day trip, hours, price. */
 function facts(p: Place | undefined): string[] {
@@ -85,19 +91,36 @@ export function PlanDetail({
   const [places, setPlaces] = useState<Place[]>(plan.places ?? []);
   const [busy, setBusy] = useState<string | null>(null);
   const [placesNote, setPlacesNote] = useState<string | null>(null);
-  const placeOf = (id: string) => places.find((x) => x.id === id);
-  const base = plan.base_lat !== null && plan.base_lon !== null ? { lat: plan.base_lat, lon: plan.base_lon } : null;
+  const [openTrip, setOpenTrip] = useState<Place | null>(null);
+  const base = useMemo(() => (plan.base_lat !== null && plan.base_lon !== null ? { lat: plan.base_lat, lon: plan.base_lon } : null), [plan.base_lat, plan.base_lon]);
+  // Plans made before the train trips were known get them too.
+  const all = useMemo(() => (base ? withGetaways(places, base) : places), [places, base]);
+  const placeOf = (id: string) => all.find((x) => x.id === placeId(id));
   const windows = dayWindows(days.map((d) => d.date), flight, prefs ?? {});
-  const used = new Set(days.flatMap((d) => d.items.map((i) => i.id)));
-  const unused = places.filter((p) => !used.has(p.id));
-  const dayTrips = unused.filter((p) => isDayTrip(p));
+  const used = new Set(days.flatMap((d) => d.items.map((i) => placeId(i.id))));
+  const unused = all.filter((p) => !used.has(p.id));
+  const trips = unused.filter((p) => isDayTrip(p) || isStayTrip(p));
+  const nearby = unused.filter((p) => !isDayTrip(p) && !isStayTrip(p));
   // Plans made before Chinese names were kept: take them from the place list when it has them.
   const named = (it: PlanItem) => {
-    const p = places.find((x) => x.id === it.id);
+    const p = placeOf(it.id);
     return { name: it.name, name_zh: it.name_zh ?? p?.name_zh, local_name: it.local_name ?? p?.local_name };
   };
 
-  const photoOf = usePlacePhotos([...days.flatMap((d) => d.items.map((i) => ({ ...placeOf(i.id), ...i, ...named(i) }))), ...unused.slice(0, 30)]);
+  const photos = usePlacePhotos([...days.flatMap((d) => d.items.map((i) => ({ ...placeOf(i.id), ...i, ...named(i), id: placeId(i.id) }))), ...trips.slice(0, 20), ...nearby.slice(0, 30)]);
+  const photoOf = (id: string) => photos(placeId(id));
+  /** How to get to a stop outside town, and what this day of a longer trip holds. */
+  const transitOf = (it: PlanItem): string[] => {
+    const p = placeOf(it.id);
+    if (it.lat == null || it.lon == null || !(it.stay || (p && isDayTrip(p)))) return [];
+    const g = getawayTo({ lat: it.lat, lon: it.lon }, base);
+    const line = !it.stay || it.stay.n === 1 || it.stay.n === it.stay.of ? transitLine({ lat: it.lat, lon: it.lon, by: p?.by }, base) : null;
+    return [
+      line ?? "",
+      it.stay ? t("Day {n} of {of} away", { n: it.stay.n, of: it.stay.of }) + (g?.plan?.[it.stay.n - 1] ? ` · ${t(g.plan[it.stay.n - 1])}` : "") : "",
+      it.stay && it.stay.n < it.stay.of ? t("You sleep there tonight, not at your hotel in town.") : "",
+    ].filter(Boolean);
+  };
 
   const store = async (next: PlanDay[]) => {
     setDays(next);
@@ -126,7 +149,10 @@ export function PlanDetail({
       const [it] = n[d].items.splice(i, 1);
       n[target].items.push(it);
     });
-  const remove = (d: number, i: number) => change((n) => void n[d].items.splice(i, 1));
+  const remove = (d: number, i: number) => {
+    const stay = days[d].items[i].stay;
+    return stay ? store(removeTrip(days, stay.id)) : change((n) => void n[d].items.splice(i, 1));
+  };
   /** Add a place found by searching. It joins the plan's places, so its hours and article stay with it. */
   const addFound = async (d: number, found: Place) => {
     const { places: list, place } = withOwn(places, found);
@@ -202,9 +228,6 @@ export function PlanDetail({
     apply(s);
   };
 
-  /** Make one day a whole-day trip. */
-  const makeTripDay = (d: number, p: Place) => change((n) => void (n[d].items = [{ ...toItem(p), slot: "day" }]));
-
   const del = async () => {
     if (!(await askConfirm({ title: t("Delete this plan?"), body: t("The days, notes and places in it are gone for good."), yes: t("Delete"), danger: true }))) return;
     try {
@@ -219,6 +242,8 @@ export function PlanDetail({
   const title = plan.name || city;
   const sub = [plan.name && !plan.name.includes(city) ? city : null, `${day(plan.start_date, false)} – ${day(plan.end_date, false)}`, tn(days.length, "{n} day", "{n} days")].filter(Boolean).join(" · ");
   const dayTag = (i: number) => (days.length > 1 && i === 0 ? t("arrival") : days.length > 1 && i === days.length - 1 ? t("departure") : "");
+  /** A route on the map from the hotel and back makes no sense when you sleep elsewhere. */
+  const routeOf = (d: PlanDay, from: typeof base) => (d.items.some((x) => x.stay) ? null : dayRouteUrl(from, d.items));
   const emptyText = (i: number) => (windows[i]?.note && windows[i].hours < 2 ? t("Travel day.") : null);
 
   /** The plan as friends get it. `personal` keeps the hotel, flight times and notes in. */
@@ -232,14 +257,14 @@ export function PlanDetail({
       sub: [weekday(d.date), day(d.date, false), dayTag(di)].filter(Boolean).join(" · "),
       flight: (personal && windows[di]?.note) || null,
       // The route starts at the hotel, so it gives the hotel away too.
-      route: dayRouteUrl(personal ? base : null, d.items),
+      route: routeOf(d, personal ? base : null),
       empty: emptyText(di) ?? t("Free day."),
       stops: d.items.map((it, i) => {
         const p = placeOf(it.id);
         return {
-          slot: it.slot && it.slot !== d.items[i - 1]?.slot ? t(SLOTS[it.slot]) : null,
+          slot: it.slot && it.slot !== d.items[i - 1]?.slot ? slotLabel(it) : null,
           name: placeName(named(it)),
-          lines: [[kindLabel(it.kind), placeSubName(named(it))].filter(Boolean).join(" · "), facts(p).join(" · "), (getLang() === "en" && p?.blurb) || ""].filter(Boolean),
+          lines: [[kindLabel(it.kind), placeSubName(named(it))].filter(Boolean).join(" · "), facts(p).join(" · "), ...transitOf(it), (getLang() === "en" && p?.blurb) || ""].filter(Boolean),
           note: (personal && it.note) || null,
           url: placeUrl(it),
           photo: photoOf(it.id),
@@ -309,7 +334,8 @@ export function PlanDetail({
             baseLabel={plan.base_name ?? plan.city}
             stops={days.flatMap((d, di) =>
               d.items
-                .filter((i) => i.lat !== null && i.lat !== undefined && i.lon !== null && i.lon !== undefined)
+                // A trip hundreds of km away would shrink the city to a dot.
+                .filter((i) => !i.stay && i.lat !== null && i.lat !== undefined && i.lon !== null && i.lon !== undefined)
                 .map((i, k) => ({ lat: i.lat!, lon: i.lon!, label: placeName(named(i)), day: di + 1, order: d.items.length > 1 ? k + 1 : undefined })),
             )}
           />
@@ -328,7 +354,7 @@ export function PlanDetail({
       )}
 
       {days.map((d, di) => {
-        const route = dayRouteUrl(base, d.items);
+        const route = routeOf(d, base);
         return (
           <section key={d.date} id={`day-${di + 1}`} className="scroll-mt-20 space-y-3">
             <div className="flex items-end justify-between gap-3 px-1 pt-2">
@@ -359,7 +385,7 @@ export function PlanDetail({
                 const newSlot = it.slot && it.slot !== d.items[i - 1]?.slot;
                 return (
                   <li key={it.id + i} className="p-3">
-                    {newSlot && <p className="mb-2 px-1 text-sm font-semibold text-brand-700 dark:text-brand-500">{t(SLOTS[it.slot!])}</p>}
+                    {newSlot && <p className="mb-2 px-1 text-sm font-semibold text-brand-700 dark:text-brand-500">{slotLabel(it)}</p>}
                     <div className="flex gap-3">
                       <a href={placeUrl(it)} target="_blank" rel="noreferrer" className="relative h-20 w-20 shrink-0 overflow-hidden rounded-2xl" aria-label={t("Open {place} in maps", { place: placeName(named(it)) })}>
                         <PhotoFill photo={photoOf(it.id)} small />
@@ -370,6 +396,16 @@ export function PlanDetail({
                         </a>
                         <div className="hint">{[kindLabel(it.kind), placeSubName(named(it))].filter(Boolean).join(" · ")}</div>
                         {extra.length > 0 && <div className="hint mt-0.5">{extra.join(" · ")}</div>}
+                        {transitOf(it).map((x) => (
+                          <div key={x} className="mt-1">
+                            {x}
+                          </div>
+                        ))}
+                        {p && (it.stay || isDayTrip(p)) && (
+                          <button type="button" className="link py-1.5" onClick={() => setOpenTrip(p)}>
+                            {t("Getting there and tips")}
+                          </button>
+                        )}
                         {getLang() === "en" && p?.blurb && <div className="hint mt-1">{p.blurb}</div>}
                       </div>
                       <button
@@ -444,7 +480,7 @@ export function PlanDetail({
                 <RowButton icon="note" label={it.note ? t("Edit note") : t("Add note")} onClick={act(() => setNote(di, i))} />
                 {i > 0 && <RowButton icon="up" label={t("Go here earlier")} onClick={act(() => move(di, i, -1))} />}
                 {i < days[di].items.length - 1 && <RowButton icon="down" label={t("Go here later")} onClick={act(() => move(di, i, 1))} />}
-                {days.length > 1 && (
+                {days.length > 1 && !it.stay && (
                   <div className="px-4 py-3">
                     <p className="mb-2 text-[15px] font-medium">{t("Move to another day")}</p>
                     <div className="flex flex-wrap gap-2">
@@ -458,7 +494,7 @@ export function PlanDetail({
                     </div>
                   </div>
                 )}
-                <RowButton icon="trash" label={t("Remove from the plan")} danger onClick={act(() => remove(di, i))} />
+                <RowButton icon="trash" label={it.stay ? t("Remove the whole trip") : t("Remove from the plan")} danger onClick={act(() => remove(di, i))} />
                 {photoOf(it.id) && (
                   <div className="px-5 pt-3">
                     <PhotoCredit photo={photoOf(it.id)} className="hint" />
@@ -470,44 +506,27 @@ export function PlanDetail({
         </Sheet>
       )}
 
-      {dayTrips.length > 0 && (
-        <Section title={t("Day trips")} note={t("Famous places farther out. Each takes a whole day: pick the day it replaces.")}>
-          <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-            {dayTrips.slice(0, 10).map((p) => (
-              <li key={p.id} className="flex items-center gap-3 py-2.5 text-sm">
-                <span className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl">
-                  <PhotoFill photo={photoOf(p.id)} small />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <a className="block truncate font-medium hover:underline" href={p.wiki ?? placeUrl(p)} target="_blank" rel="noreferrer">
-                    {placeName(p)}
-                  </a>
-                  <div className="hint truncate">{[p.must ? t("Must-see") : "", kindLabel(p.kind), t("{n} km away", { n: Math.round(p.dist_km) })].filter(Boolean).join(" · ")}</div>
-                  {getLang() === "en" && p.blurb && <div className="hint truncate italic">{p.blurb}</div>}
-                </div>
-                <select
-                  className="link w-24 shrink-0 bg-transparent py-2 text-sm"
-                  aria-label={t("Make a day a trip to {place}", { place: placeName(p) })}
-                  value=""
-                  onChange={(e) => e.target.value !== "" && makeTripDay(Number(e.target.value), p)}
-                >
-                  <option value="">{t("Go on…")}</option>
-                  {days.map((x, k) => (
-                    <option key={x.date} value={k}>
-                      {t("Day {n}", { n: k + 1 })} · {weekday(x.date)}
-                    </option>
-                  ))}
-                </select>
-              </li>
-            ))}
-          </ul>
-        </Section>
+      <TripList trips={trips} base={base} photoOf={photoOf} onOpen={setOpenTrip} />
+      {openTrip && (
+        <TripSheet
+          place={openTrip}
+          base={base}
+          days={days}
+          nameOf={(it) => placeName(named(it))}
+          onPlace={(start, of) => {
+            const next = placeTrip(days, start, openTrip, of);
+            setOpenTrip(null);
+            store(next);
+            setTimeout(() => jump(start), 100);
+          }}
+          onClose={() => setOpenTrip(null)}
+        />
       )}
 
-      {unused.length > dayTrips.length && (
+      {nearby.length > 0 && (
         <Section title={t("More places nearby")} note={t("Not in your days yet. Best known first.")}>
           <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-            {unused.filter((p) => !isDayTrip(p)).slice(0, 30).map((p) => (
+            {nearby.slice(0, 30).map((p) => (
               <li key={p.id} className="flex items-center gap-3 py-2.5 text-sm">
                 <span className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl">
                   <PhotoFill photo={photoOf(p.id)} small />
@@ -517,7 +536,7 @@ export function PlanDetail({
                     {placeName(p)}
                   </a>
                   <div className="hint truncate">
-                    {[p.must ? t("Must-see") : "", isDayTrip(p) ? t("Day trip") : "", kindLabel(p.kind), placeSubName(p), `${p.dist_km} km`, p.hours].filter(Boolean).join(" · ")}
+                    {[p.must ? t("Must-see") : "", kindLabel(p.kind), placeSubName(p), `${p.dist_km} km`, p.hours].filter(Boolean).join(" · ")}
                   </div>
                 </div>
                 <select

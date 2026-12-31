@@ -23,6 +23,9 @@ from butler_collector.store import Store, StoreError
 
 log = logging.getLogger(__name__)
 
+RETRY_HOURS = 2
+QUICK_RETRIES = 3
+
 MYT = timezone(timedelta(hours=8))  # Malaysia time, used for "today" when picking dates
 
 
@@ -110,7 +113,9 @@ def run_once(
 
             queries, next_cursor = plan_searches(resolved)
             if begin_check:
-                begin_check(queries, paid_turn(resolved), per_day)
+                begin_check(queries, paid_turn(resolved), per_day,
+                            window=(resolved.depart_from, resolved.depart_to),
+                            nights=resolved.nights_options, cursor=resolved.search_cursor)
             begun = datetime.now(timezone.utc).isoformat()
             _progress(store, wid, {"stage": "searching", "done": 0, "total": len(queries), "started": begun}, dry_run)
             rows: list[dict[str, Any]] = []
@@ -178,11 +183,16 @@ def run_once(
                 status = "partial"
             else:
                 status = "failed"
+            # Nothing came back at all, usually a passing fault: try again soon
+            # instead of losing a whole interval, but only a few times.
+            wait = resolved.check_interval_hours
+            if status == "failed" and int(watch.get("consecutive_failures") or 0) < QUICK_RETRIES:
+                wait = min(wait, RETRY_HOURS)
             store.update_watch(
                 wid,
                 {
                     "last_checked_at": now.isoformat(),
-                    "next_check_at": (now + timedelta(hours=resolved.check_interval_hours)).isoformat(),
+                    "next_check_at": (now + timedelta(hours=wait)).isoformat(),
                     "search_cursor": next_cursor,
                     "last_status": status,
                     "last_error": last_error[:500] if last_error else None,

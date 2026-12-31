@@ -19,6 +19,7 @@ on:
           - list-airports
           - try-search
           - try-explore
+          - try-calendar
           - try-hotels
           - price-report
           - test-notification
@@ -58,6 +59,7 @@ jobs:
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
       ACTION: ${{ inputs.action }}
       TO: ${{ inputs.to }}
       FROM: ${{ inputs.from }}
@@ -107,6 +109,12 @@ jobs:
                 args+=(--date "$DATES")
               fi
               butler "${args[@]}" ;;
+            try-calendar)
+              # dates = first..last departure date; extra = e.g. --exclude AK,D7,FY
+              args=(try-calendar --from "$FROM" --to "$TO" --start "${DATES%%..*}" --end "${DATES##*..}")
+              if [ -n "$NIGHTS" ]; then args+=(--nights "$NIGHTS"); fi
+              read -r -a extra <<< "$EXTRA"
+              butler "${args[@]}" "${extra[@]}" ;;
             try-hotels)
               # to = city, dates = check-in..check-out
               butler try-hotels --city "$TO" --checkin "${DATES%%..*}" --checkout "${DATES##*..}" ;;

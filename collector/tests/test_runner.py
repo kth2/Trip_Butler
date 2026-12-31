@@ -213,3 +213,12 @@ def test_two_routes_to_the_same_place_both_get_fares_when_fli_is_down(store):
         dates = {o["depart_date"] for o in store.observations if o["watch_id"] == w["id"]}
         assert len(dates) == 2
         assert store.watches[w["id"]]["last_status"] == "partial"
+
+
+def test_failed_check_is_retried_soon_but_not_forever(store):
+    w = store.add_watch(destination="BKK", check_interval_hours=12)
+    run(store, FakeSource(fail_on=range(1, 7)))
+    assert store.watches[w["id"]]["next_check_at"] == (NOW + timedelta(hours=2)).isoformat()
+    store.update_watch(w["id"], {"next_check_at": NOW.isoformat(), "consecutive_failures": 3})
+    run(store, FakeSource(fail_on=range(1, 7)))
+    assert store.watches[w["id"]]["next_check_at"] == (NOW + timedelta(hours=12)).isoformat()

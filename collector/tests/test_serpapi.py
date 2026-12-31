@@ -200,3 +200,71 @@ def test_ruled_out_airlines_do_not_use_up_the_places():
     src = SerpApiSource("k", httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=data))))
     rows = src.search(replace(Q, airlines_blocked=("AK",)))
     assert [r["price"] for r in rows] == [300, 301, 302]
+
+
+class WithCalendar(Ok):
+    def __init__(self, prices=None, fail=False):
+        self.prices, self.fail, self.asked, self.searched = prices or [], fail, [], []
+
+    def calendar(self, q, start, end, nights):
+        self.asked.append((start, end, nights))
+        if self.fail:
+            raise SourceError("timeout")
+        return self.prices
+
+    def search(self, q):
+        if self.fail:
+            raise SourceError("timeout")
+        self.searched.append((q.depart_date, q.return_date))
+        return [{"price": 1}]
+
+
+WINDOW = (date(2027, 4, 1), date(2027, 5, 31))
+
+
+def test_calendar_sends_the_search_to_the_cheapest_date():
+    best = (date(2027, 5, 20), date(2027, 5, 27))
+    backup = WithCalendar([(900.0, *best), (950.0, date(2027, 5, 1), date(2027, 5, 8))])
+    cfg = Cfg()
+    src = FallbackSource(Failing(), backup, store=cfg, today=lambda: date(2027, 4, 1))
+    queries = _days(6)
+    src.begin_check(queries, 0, 4, window=WINDOW, nights=[5, 7], cursor=3)
+    assert len(_paid(src, queries)) == 1
+    assert backup.asked == [(*WINDOW, 7)] and backup.searched == [best]
+    assert cfg.values["serpapi_calls_2027-04"] == "2"
+
+
+def test_empty_calendar_keeps_the_planned_date():
+    backup = WithCalendar()
+    src = FallbackSource(Failing(), backup, store=Cfg(), today=lambda: date(2027, 4, 1))
+    queries = _days(6)
+    src.begin_check(queries, 2, 4, window=WINDOW, nights=[7])
+    assert _paid(src, queries) == [3] and backup.searched == [(date(2027, 4, 3), None)]
+
+
+def test_outage_stops_after_two_failures():
+    cfg = Cfg()
+    src = FallbackSource(Failing(), WithCalendar(fail=True), store=cfg, today=lambda: date(2027, 4, 1))
+    for turn in (0, 1):  # two routes in one run
+        src.begin_check(_days(6), turn, 2, window=WINDOW, nights=[7])
+        assert _paid(src, _days(6)) == []
+    assert cfg.values["serpapi_calls_2027-04"] == "2"
+
+
+def test_calendar_request_and_order():
+    from dataclasses import replace
+
+    seen = {}
+
+    def handler(req):
+        seen.update(dict(req.url.params))
+        return httpx.Response(200, json={"prices": [
+            {"outbound_date": "2027-04-02", "return_date": "2027-04-09", "price": 1200},
+            {"outbound_date": "2027-04-03", "return_date": "2027-04-10", "price": 895, "low_price": True},
+            {"outbound_date": "2027-04-04", "return_date": "2027-04-11"}]})
+
+    src = SerpApiSource("k", httpx.Client(transport=httpx.MockTransport(handler)))
+    got = src.calendar(replace(Q, airlines_blocked=("AK", "D7")), *WINDOW, 7)
+    assert got == [(895.0, date(2027, 4, 3), date(2027, 4, 10)), (1200.0, date(2027, 4, 2), date(2027, 4, 9))]
+    assert seen["engine"] == "google_flights_calendar" and seen["round_trip_days"] == "7" and seen["type"] == "1"
+    assert seen["exclude_airlines"] == "AK,D7" and seen["date_range_end"] == "2027-05-31"
